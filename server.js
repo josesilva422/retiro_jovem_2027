@@ -25,7 +25,8 @@ const MIME = {
 function loadConfig() {
   const cfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
   if (process.env.REGISTRATION_OPEN) cfg.registrationOpen = process.env.REGISTRATION_OPEN === 'true';
-  return cfg;
+  const ov = readJson(path.join(DATA, 'settings.json'));   // configurações editadas no painel (local)
+  return Pricing.applyOverrides(cfg, Array.isArray(ov) ? null : ov);
 }
 function readJson(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return []; }
@@ -225,7 +226,10 @@ async function handleApi(req, res, url) {
       if (r.payment.plan) {
         if (b.status === 'confirmada') return send(res, 400, { error: 'Este pagamento é parcelado: marque as parcelas como pagas.' });
         r.status = b.status; Pricing.syncPlan(r);
-      } else { r.status = b.status; r.payment.paid = b.status === 'confirmada'; }
+      } else {
+        r.status = b.status;
+        r.payment.paid = b.status === 'confirmada' && (!(r.payment.deposits || []).length || Pricing.netDue(r.payment) - Pricing.depositsSum(r.payment) <= 0.001);
+      }
       Pricing.logEvent(r.payment, 'painel local', b.status);
       writeJson(REG_FILE, regs);
       return send(res, 200, { ok: true });
@@ -236,7 +240,7 @@ async function handleApi(req, res, url) {
       const regs = readJson(REG_FILE), r = regs.find(x => x.id === b.id);
       if (!r) return send(res, 404, { error: 'Inscrição não encontrada.' });
       if (r.status === 'cancelada') return send(res, 409, { error: 'Esta inscrição está cancelada.' });
-      if (r.payment.paid || (r.payment.plan && r.payment.plan.some(x => x.paid))) return send(res, 409, { error: 'Já existe pagamento registrado nesta inscrição. Desfaça os pagamentos antes de trocar a forma.' });
+      if (r.payment.paid || (r.payment.deposits && r.payment.deposits.length) || (r.payment.plan && r.payment.plan.some(x => x.paid))) return send(res, 409, { error: 'Já existe pagamento registrado nesta inscrição. Desfaça os pagamentos antes de trocar a forma.' });
       const q = Pricing.quote(r.participants, { method: b.method, installments: b.installments, combo: !!r.payment.combo }, cfg);
       if (q.error) return send(res, 400, { error: q.error });
       const c = q.calc, label = p => p.method === 'pix' ? 'Pix' : p.method === 'crediario' ? 'Crediário ' + p.installments + 'x' : 'Cartão ' + p.installments + 'x';
@@ -246,6 +250,30 @@ async function handleApi(req, res, url) {
       Pricing.logEvent(payment, 'painel local', 'forma-alterada', label(old) + ' → ' + label(payment));
       r.payment = payment; writeJson(REG_FILE, regs);
       return send(res, 200, { ok: true });
+    }
+
+    if (req.method === 'POST' && (url.pathname === '/api/admin/payment-add' || url.pathname === '/api/admin/payment-remove')) {
+      const b = await readBody(req);
+      const regs = readJson(REG_FILE), r = regs.find(x => x.id === b.id);
+      if (!r) return send(res, 404, { error: 'Inscrição não encontrada.' });
+      const o = url.pathname.endsWith('add') ? Pricing.addDeposit(r, b.amount, 'painel local', b.note) : Pricing.removeDeposit(r, parseInt(b.index, 10), 'painel local');
+      if (o.error) return send(res, 400, { error: o.error });
+      writeJson(REG_FILE, regs);
+      return send(res, 200, { ok: true, status: r.status, rest: o.rest });
+    }
+
+    if (url.pathname === '/api/admin/settings') {
+      const base = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
+      if (req.method === 'GET') {
+        const eff = loadConfig();
+        return send(res, 200, { ready: true, prices: eff.prices, discountPercent: Pricing.discountPercent(eff), defaults: { prices: base.prices, discountPercent: Pricing.discountPercent(base) } });
+      }
+      if (req.method === 'POST') {
+        const v = Pricing.sanitizeSettings(await readBody(req));
+        if (v.error) return send(res, 400, { error: v.error });
+        writeJson(path.join(DATA, 'settings.json'), { ...v.value, by: 'painel local' });
+        return send(res, 200, { ok: true });
+      }
     }
 
     // Marcar / desmarcar uma parcela do crediário
@@ -266,9 +294,9 @@ async function handleApi(req, res, url) {
 
     if (req.method === 'GET' && url.pathname === '/api/admin/export.csv') {
       const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-      const rows = [['Protocolo', 'Status', 'Data', 'Nome', 'Idade', 'CPF', 'Telefone', 'Convidado por', 'Acomodação', 'Pagamento', 'Parcelas', 'Parcelas pagas', 'Total da inscrição', 'Valor líquido (organização)', 'Contato de emergência', 'Telefone de emergência', 'Alergia', 'Restrição alimentar', 'Medicamento controlado', 'Acessibilidade', 'Autorização de menores', 'Uso de imagem']];
+      const rows = [['Protocolo', 'Status', 'Data', 'Nome', 'Idade', 'CPF', 'Telefone', 'Convidado por', 'Acomodação', 'Pagamento', 'Parcelas', 'Parcelas pagas', 'Total da inscrição', 'Valor líquido (organização)', 'Valor já recebido', 'Contato de emergência', 'Telefone de emergência', 'Alergia', 'Restrição alimentar', 'Medicamento controlado', 'Acessibilidade', 'Autorização de menores', 'Uso de imagem']];
       for (const r of readJson(REG_FILE)) for (const p of r.participants)
-        rows.push([r.protocol, r.status, r.createdAt, p.name, p.age, p.cpf, p.phone, p.district, p.lodging, r.payment.method, r.payment.installments, r.payment.plan ? r.payment.plan.filter(x => x.paid).length + '/' + r.payment.plan.length : '', r.payment.total, r.payment.method === 'cartao' ? r.payment.subtotal : r.payment.total, ...infoCols(r, p, p === r.participants[0])]);
+        rows.push([r.protocol, r.status, r.createdAt, p.name, p.age, p.cpf, p.phone, p.district, p.lodging, r.payment.method, r.payment.installments, r.payment.plan ? r.payment.plan.filter(x => x.paid).length + '/' + r.payment.plan.length : '', r.payment.total, r.payment.method === 'cartao' ? r.payment.subtotal : r.payment.total, Pricing.received(r), ...infoCols(r, p, p === r.participants[0])]);
       return send(res, 200, '﻿' + rows.map(r => r.map(q).join(';')).join('\r\n'),
         { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="inscricoes.csv"' });
     }

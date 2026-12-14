@@ -177,6 +177,13 @@ dialog{margin:auto;border:3px solid var(--k);box-shadow:9px 9px 0 var(--k);paddi
 .histd:not([open])>summary::before{transform:rotate(-90deg)}
 .histd>summary i{font-style:normal;padding:0 7px;border:2px solid var(--k);font-size:.7rem}
 .stat.money{grid-column:span 2}
+.cf{display:grid;gap:4px;font:800 .72rem var(--txt);text-transform:uppercase;letter-spacing:.06em}
+.cfsql{white-space:pre-wrap;background:#fff;border:2px solid var(--k);padding:10px;font-size:.75rem;margin-top:10px}
+.dep{margin-top:14px}.dep .it{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:6px 8px;background:#fff;border:2px solid #d9d2c1;margin-bottom:6px}
+.dep .it small{display:block;color:#44546e;font-weight:600}
+.dep-f{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}.dep-f .btn{grid-column:span 2}
+.dep .left{font-weight:800}.dep .left.zero{color:var(--leaf)}
+.c-pay .part{color:#9a5b00;font-weight:800}
 .mdists{display:grid;grid-template-columns:1fr 1fr;margin-top:8px;border-top:2px solid var(--k)}
 .mdist{min-width:0;text-align:center;padding-top:6px}
 .mdist+.mdist{border-left:2px solid var(--k)}
@@ -236,7 +243,7 @@ dialog::backdrop{background:rgba(10,31,64,.62)}
   <div class="brand"><img src="/img/logo-conecta-azul.png" alt="" onerror="this.remove()"><span>RE<b>CONNECT</b></span><small>Painel</small></div>
   <div class="top-r">
     <div class="zoom" role="group" aria-label="Tamanho da tela"><button type="button" id="zOut" aria-label="Diminuir">−</button><span id="zVal">90%</span><button type="button" id="zIn" aria-label="Aumentar">+</button></div>
-    <div id="topActions" hidden><span id="who"></span><button class="btn light sm" id="usersBtn" type="button" hidden>Usuários</button> <button class="btn light sm" id="logout" type="button">Sair</button></div>
+    <div id="topActions" hidden><span id="who"></span><button class="btn light sm" id="cfgBtn" type="button">Configurações</button> <button class="btn light sm" id="usersBtn" type="button" hidden>Usuários</button> <button class="btn light sm" id="logout" type="button">Sair</button></div>
   </div>
 </header>
 
@@ -303,6 +310,22 @@ dialog::backdrop{background:rgba(10,31,64,.62)}
       <small id="umsg" role="status"></small>
     </form>
     <small class="uhint">A pessoa entra com este e-mail e esta senha. Passe a senha por um canal seguro.</small>
+  </div>
+</dialog>
+<dialog id="cdlg" aria-label="Configurações">
+  <div class="dlg-h"><b class="proto">Configurações</b><button class="btn light xs" type="button" data-close>Fechar</button></div>
+  <div class="dlg-b">
+    <form id="cform" autocomplete="off" class="uform">
+      <b>Valores da inscrição (por pessoa)</b>
+      <label class="cf">Camping (R$)<input id="cfCamp" inputmode="decimal" required></label>
+      <label class="cf">Dormitório (R$)<input id="cfDorm" inputmode="decimal" required></label>
+      <label class="cf">Desconto Pix / combo familiar (%)<input id="cfDisc" inputmode="decimal" required></label>
+      <small id="cfHint" class="uhint"></small>
+      <button class="btn sm" type="submit" id="cfgo">Salvar valores</button>
+      <small id="cfmsg" role="status"></small>
+    </form>
+    <small class="uhint">A mudança vale só para <b>novas inscrições</b>. Quem já se inscreveu mantém o valor combinado. Crianças de 5 a 9 anos pagam meia e até 4 anos não pagam, como sempre.</small>
+    <pre id="cfsql" class="cfsql" hidden></pre>
   </div>
 </dialog>
 <dialog id="vdlg" aria-label="Validar entrada">
@@ -391,7 +414,7 @@ function render() {
   const bar = (n, l) => `<div class="bar${n >= l ? ' over' : ''}"><i style="width:${Math.min(100, Math.round(n / l * 100))}%"></i></div>`;
   const full = capLimit && confPeople >= capLimit;
   // Recebido = pagamentos únicos confirmados + parcelas pagas; A receber = o restante das inscrições ativas
-  const recvOf = r => r.payment.plan ? r.payment.plan.filter(i => i.paid).reduce((s, i) => s + i.amount, 0) : (r.status === 'confirmada' ? netOf(r) : 0);
+  const recvOf = r => Pricing.received(r);
   const ratio = x => (x.r.payment.total ? share(x.r, x.m) / x.r.payment.total : 1);
   const moneyOf = d => {   // d = distrito (ou nada para o total)
     const L = live.map(x => ({ r: x.r, m: d ? x.m.filter(p => p.district === d) : x.m })).filter(x => x.m.length);
@@ -493,7 +516,7 @@ function card(r, shown) {
       <div class="c-tags"><span class="lodge ${p.lodging}">${LODGE[p.lodging]}</span>${needAuth(r) ? '<span class="flag" title="Menor sem responsável legal: autorização assinada no dia">Autorização</span>' : ''}${anyHealth(r) ? '<span class="flag w" title="Há alergia, restrição, medicamento ou acessibilidade informados">Saúde</span>' : ''}${r.info && !r.info.imageConsent ? '<span class="flag" title="Não autorizou o uso de imagem">Sem imagem</span>' : ''}</div>
       <div class="c-meta"><span>${p.cpf ? 'CPF ' + fmtCpf(p.cpf) : 'Sem CPF'}</span><a href="https://wa.me/55${esc(p.phone)}" target="_blank" rel="noopener">${fmtPhone(p.phone)}</a></div>
     </div>
-    <div class="c-pay"><div><span>${methodLabel(r.payment)}</span>${r.payment.plan ? `<small class="${lateInst(r) ? 'late' : ''}">${r.payment.plan.filter(x => x.paid).length}/${r.payment.plan.length} pagas${nextInst(r) ? ' · próxima ' + fmtD(nextInst(r).due) + (lateInst(r) ? ' (atrasada)' : '') : ''}</small>` : ''}${r.payment.method === 'cartao' ? `<small>líquido ${brl(r.payment.subtotal)} · taxa ${brl(feeAmount(r.payment))} (maquininha)</small>` : ''}${approval(r) ? `<small class="appr" title="Aprovado por ${esc(approval(r).by)}">✓ aprovado por ${esc(whoShort(approval(r).by))}</small>` : ''}</div><b>${brl(r.payment.total)}</b></div>
+    <div class="c-pay"><div><span>${methodLabel(r.payment)}</span>${r.payment.plan ? `<small class="${lateInst(r) ? 'late' : ''}">${r.payment.plan.filter(x => x.paid).length}/${r.payment.plan.length} pagas${nextInst(r) ? ' · próxima ' + fmtD(nextInst(r).due) + (lateInst(r) ? ' (atrasada)' : '') : ''}</small>` : ''}${r.payment.method === 'cartao' ? `<small>líquido ${brl(r.payment.subtotal)} · taxa ${brl(feeAmount(r.payment))} (maquininha)</small>` : ''}${(r.payment.deposits || []).length && !r.payment.plan ? `<small class="part">${r.payment.paid ? 'quitado' : 'pago ' + brl(Pricing.depositsSum(r.payment)) + ' · falta ' + brl(Pricing.netDue(r.payment) - Pricing.depositsSum(r.payment))}</small>` : ''}${approval(r) ? `<small class="appr" title="Aprovado por ${esc(approval(r).by)}">✓ aprovado por ${esc(whoShort(approval(r).by))}</small>` : ''}</div><b>${brl(r.payment.total)}</b></div>
     <div class="card-a">${actionBtns(r)}<button class="btn light xs" data-det="${r.id}" type="button">Detalhes</button></div></article>`;
 }
 
@@ -508,14 +531,14 @@ function personBlock(p, i, hit) {
     <dt>Telefone</dt><dd><a href="https://wa.me/55${esc(p.phone)}" target="_blank" rel="noopener">${fmtPhone(p.phone)}</a></dd>
     <dt>Convidado por</dt><dd>${esc(p.district)}</dd>${healthRows(p)}</dl></div>`;
 }
-const ACT = { 'pagamento-divergente': 'ATENÇÃO: pagamento em forma diferente da escolhida', 'forma-alterada': 'Alterou a forma de pagamento', confirmada: 'Confirmou a inscrição', cancelada: 'Cancelou a inscrição', 'pre-cadastro': 'Voltou para pré-cadastro', 'parcela-paga': 'Marcou parcela como paga', 'parcela-desfeita': 'Desfez parcela' };
+const ACT = { 'pagamento-divergente': 'ATENÇÃO: pagamento em forma diferente da escolhida', 'forma-alterada': 'Alterou a forma de pagamento', confirmada: 'Confirmou a inscrição', cancelada: 'Cancelou a inscrição', 'pre-cadastro': 'Voltou para pré-cadastro', 'parcela-paga': 'Marcou parcela como paga', 'parcela-desfeita': 'Desfez parcela', 'pagamento-parcial': 'Registrou valor pago', 'pagamento-desfeito': 'Desfez valor pago' };
 const dt = iso => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 const approval = r => { if (r.status !== 'confirmada') return null; const l = (r.payment.log || []).filter(e => e.action === 'confirmada'); return l.length ? l[l.length - 1] : null; };
 const whoShort = by => String(by || '').split('@')[0];
 // Formulário para o admin trocar a forma de pagamento (só enquanto não há pagamento registrado)
 function changePay(r) {
   const p = r.payment;
-  if (r.status === 'cancelada' || p.paid || (p.plan && p.plan.some(x => x.paid))) return '';
+  if (r.status === 'cancelada' || p.paid || (p.deposits && p.deposits.length) || (p.plan && p.plan.some(x => x.paid))) return '';
   return `<div class="chg" data-chg="${r.id}"><div class="sec-t" style="margin-top:14px">Alterar forma de pagamento</div>
     <div class="chg-r"><select id="chgM" aria-label="Forma de pagamento"><option value="pix">Pix (à vista)</option><option value="crediario">Crediário</option><option value="cartao">Cartão de crédito</option></select>
     <select id="chgN" aria-label="Parcelas" hidden></select></div>
@@ -534,12 +557,23 @@ function logBlock(r) {
   const l = (r.payment.log || []).slice().reverse();
   return l.length ? `<details class="histd" open style="margin-top:14px"><summary class="sec-t">Histórico <i>${l.length}</i></summary><div class="hist">${l.map(e => `<div><b>${esc(ACT[e.action] || e.action)}${e.detail ? ' · ' + esc(e.detail) : ''}</b><small>${esc(e.by)} · ${dt(e.at)}</small></div>`).join('')}</div></details>` : '';
 }
+// Valor pago em entradas (o restante fica para depois): só Pix e cartão
+function depositBlock(r) {
+  const pay = r.payment, dep = pay.deposits || [];
+  if (pay.plan || (pay.paid && !dep.length)) return '';
+  const net = Pricing.netDue(pay), got = Pricing.depositsSum(pay), left = Math.round((net - got) * 100) / 100, open = r.status !== 'cancelada';
+  return `<div class="dep"><div class="sec-t">Valor pago</div>
+    <dl class="kv"><dt>Já pago</dt><dd><b>${brl(got)}</b> <small>de ${brl(net)}</small></dd><dt>Falta pagar</dt><dd class="left ${left <= 0 ? 'zero' : ''}"><b>${left <= 0 ? 'Quitado' : brl(left)}</b></dd></dl>
+    ${dep.map((d, i) => `<div class="it"><div><b>${brl(d.amount)}</b>${d.note ? ' · ' + esc(d.note) : ''}<small>${esc(whoShort(d.by))} · ${dt(d.at)}</small></div>${open ? `<button class="btn light xs" type="button" data-depdel="${r.id}" data-i="${i}">Desfazer</button>` : ''}</div>`).join('')}
+    ${open && left > 0 ? `<div class="dep-f" data-dep="${r.id}"><input id="depAmt" inputmode="decimal" placeholder="Valor pago (R$)" aria-label="Valor pago"><input id="depNote" maxlength="80" placeholder="Obs. (opcional)" aria-label="Observação">
+      <button class="btn green xs" type="button" data-depadd="${r.id}" data-left="${left}">Registrar valor pago</button><button class="btn light xs" type="button" data-depfill="${left}" style="grid-column:span 2">Preencher o restante (${brl(left)})</button></div>` : ''}</div>`;
+}
 function payBlock(r) {
   const pay = r.payment, pl = pay.plan, ap = approval(r);
   const kv = `<dl class="kv"><dt>Forma</dt><dd>${methodLabel(pay)}${pay.method === 'crediario' ? ' (uma parcela por mês)' : ''}</dd>
     ${pay.discount ? `<dt>Valor cheio</dt><dd>${brl(Math.round((pay.subtotal + pay.discount) * 100) / 100)}</dd><dt>Desconto</dt><dd>− ${brl(pay.discount)} <small>(${pay.combo ? 'combo familiar' : 'Pix à vista'}, ${Math.round(pay.discount / (pay.subtotal + pay.discount) * 100)}%)</small></dd>` : ''}<dt>${pay.discount ? 'Valor com desconto' : 'Subtotal'}</dt><dd>${brl(pay.subtotal)}</dd>${pay.feePercent ? `<dt>Taxa</dt><dd>${Number(pay.feePercent).toFixed(2).replace('.', ',')}%</dd>` : ''}
-    ${pay.method === 'cartao' ? `<dt>Taxa da maquininha</dt><dd>${brl(feeAmount(pay))} <small>(fica com a empresa da maquininha)</small></dd>` : ''}${pay.method === 'cartao' ? `<dt>Valor para o link da InfinitePay</dt><dd><b>${brl(pay.subtotal)}</b> <small>(sem juros; a InfinitePay soma os juros do parcelamento)</small></dd>` : ''}<dt>Total cobrado</dt><dd><b>${brl(pay.total)}</b></dd>${pay.method === 'cartao' ? `<dt>Líquido da organização</dt><dd><b>${brl(pay.subtotal)}</b></dd>` : ''}<dt>Pago</dt><dd>${pl ? pl.filter(x => x.paid).length + ' de ' + pl.length + ' parcelas' : (r.status === 'confirmada' ? 'Sim' : 'Não')}</dd>${ap ? `<dt>Aprovado por</dt><dd><b>${esc(ap.by)}</b> <small>em ${dt(ap.at)}</small></dd>` : ''}</dl>`;
-  if (!pl) return kv + logBlock(r);
+    ${pay.method === 'cartao' ? `<dt>Taxa da maquininha</dt><dd>${brl(feeAmount(pay))} <small>(fica com a empresa da maquininha)</small></dd>` : ''}${pay.method === 'cartao' ? `<dt>Valor para o link da InfinitePay</dt><dd><b>${brl(pay.subtotal)}</b> <small>(sem juros; a InfinitePay soma os juros do parcelamento)</small></dd>` : ''}<dt>Total cobrado</dt><dd><b>${brl(pay.total)}</b></dd>${pay.method === 'cartao' ? `<dt>Líquido da organização</dt><dd><b>${brl(pay.subtotal)}</b></dd>` : ''}<dt>Pago</dt><dd>${pl ? pl.filter(x => x.paid).length + ' de ' + pl.length + ' parcelas' : (pay.deposits && pay.deposits.length ? (pay.paid ? 'Sim (quitado)' : 'Parcial') : (r.status === 'confirmada' ? 'Sim' : 'Não'))}</dd>${ap ? `<dt>Aprovado por</dt><dd><b>${esc(ap.by)}</b> <small>em ${dt(ap.at)}</small></dd>` : ''}</dl>`;
+  if (!pl) return kv + depositBlock(r) + logBlock(r);
   return kv + logBlock(r) + `<div class="sec-t" style="margin-top:14px">Parcelas</div><div class="inst">${pl.map(x => {
     const late = !x.paid && x.due < today();
     return `<div class="it ${x.paid ? 'paid' : late ? 'late' : ''}"><div><b>Parcela ${x.n} · ${brl(x.amount)}</b><small>Vence ${fmtD(x.due)} · ${x.paid ? 'paga em ' + new Date(x.paidAt).toLocaleDateString('pt-BR') : late ? 'ATRASADA' : 'a vencer'}</small></div>
@@ -683,6 +717,48 @@ $('#dlg').addEventListener('click', async e => {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { b.disabled = false; return toast(j.error || 'Não foi possível alterar.'); }
   await load(); toast('Forma de pagamento alterada'); openDetails(b.dataset.chgsave);
+});
+$('#dlg').addEventListener('click', async e => {
+  const f = e.target.closest('[data-depfill]'); if (f) { $('#depAmt').value = String(f.dataset.depfill).replace('.', ','); return; }
+  const a = e.target.closest('[data-depadd]');
+  if (a) {
+    const amount = $('#depAmt').value.trim(); if (!amount) return toast('Informe o valor pago.');
+    a.disabled = true;
+    const r = await api('/api/admin/payment-add', { method: 'POST', body: JSON.stringify({ id: a.dataset.depadd, amount, note: $('#depNote').value.trim() }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { a.disabled = false; return toast(j.error || 'Não foi possível registrar.'); }
+    await load(); toast(j.rest > 0 ? 'Valor registrado' : 'Pagamento quitado'); openDetails(a.dataset.depadd); return;
+  }
+  const d = e.target.closest('[data-depdel]');
+  if (d && confirm('Desfazer este valor pago?')) {
+    d.disabled = true;
+    const r = await api('/api/admin/payment-remove', { method: 'POST', body: JSON.stringify({ id: d.dataset.depdel, index: +d.dataset.i }) });
+    if (!r.ok) { d.disabled = false; return toast('Não foi possível desfazer.'); }
+    await load(); toast('Valor desfeito'); openDetails(d.dataset.depdel);
+  }
+});
+// Configurações: valores da inscrição e desconto (valem para as novas inscrições)
+const SQL_SETTINGS = "create table if not exists public.settings (\n  key text primary key,\n  value jsonb not null,\n  updated_at timestamptz not null default now()\n);\nalter table public.settings enable row level security;\nrevoke all on public.settings from anon, authenticated;";
+const num = n => String(n).replace('.', ',');
+async function loadSettings() {
+  $('#cfmsg').textContent = ''; $('#cfsql').hidden = true;
+  const r = await api('/api/admin/settings'); const j = await r.json().catch(() => ({}));
+  if (!r.ok) { $('#cfmsg').textContent = j.error || 'Erro ao carregar.'; return; }
+  $('#cfCamp').value = num(j.prices.camping); $('#cfDorm').value = num(j.prices.dormitorio); $('#cfDisc').value = num(j.discountPercent);
+  $('#cfHint').textContent = (j.updatedAt ? 'Última alteração: ' + dt(j.updatedAt) + (j.by ? ' por ' + whoShort(j.by) : '') + '. ' : '') + 'Valores originais: camping R$ ' + num(j.defaults.prices.camping) + ' · dormitório R$ ' + num(j.defaults.prices.dormitorio) + ' · desconto ' + num(j.defaults.discountPercent) + '%.';
+  if (!j.ready) { $('#cfsql').textContent = 'Para salvar, rode uma vez no Supabase (SQL Editor > New query > Run):\n\n' + SQL_SETTINGS; $('#cfsql').hidden = false; }
+}
+$('#cfgBtn').onclick = () => { $('#cdlg').showModal(); loadSettings(); };
+$('#cform').addEventListener('submit', async e => {
+  e.preventDefault(); const m = $('#cfmsg'), go = $('#cfgo'); m.textContent = ''; go.disabled = true;
+  try {
+    const body = { prices: { camping: $('#cfCamp').value, dormitorio: $('#cfDorm').value }, discountPercent: $('#cfDisc').value };
+    if (!confirm('Salvar os novos valores?\nCamping R$ ' + body.prices.camping + ' · Dormitório R$ ' + body.prices.dormitorio + ' · Desconto ' + body.discountPercent + '%\nValem para as novas inscrições.')) { go.disabled = false; return; }
+    const r = await api('/api/admin/settings', { method: 'POST', body: JSON.stringify(body) }); const j = await r.json().catch(() => ({}));
+    if (!r.ok) { m.textContent = j.error || 'Erro ao salvar.'; if (r.status === 409) { $('#cfsql').textContent = 'Rode uma vez no Supabase (SQL Editor > New query > Run):\n\n' + SQL_SETTINGS; $('#cfsql').hidden = false; } }
+    else { try { cfg = await (await fetch('/api/config', { cache: 'no-store' })).json(); } catch {} m.textContent = 'Valores salvos.'; render(); toast('Valores salvos'); loadSettings(); }
+  } catch { m.textContent = 'Sem conexão.'; }
+  go.disabled = false;
 });
 $('#vdlg').addEventListener('click', e => { const b = e.target.closest('[data-act]'); if (b) changeStatus(b); });
 $('#list').addEventListener('click', async e => {

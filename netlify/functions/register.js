@@ -1,11 +1,11 @@
 const crypto = require('crypto');
-const { loadConfig, loadPricing, json, parseBody, sb, validatePerson } = require('./_shared');
+const { getConfig, loadPricing, json, parseBody, sb, validatePerson } = require('./_shared');
 const ip = require('./_infinitepay');
 
 exports.handler = async event => {
   if (event.httpMethod !== 'POST') return json(405, { error: 'Método não permitido.' });
   try {
-    const cfg = loadConfig();
+    const cfg = await getConfig();
     if (!cfg.registrationOpen) return json(403, { error: 'As inscrições ainda não foram abertas.' });
 
     const b = parseBody(event);

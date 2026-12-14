@@ -1,4 +1,4 @@
-const { loadConfig, loadPricing, json, parseBody, sb, checkAdmin, adminLogin, adminRefresh, authConfigured, authAdmin, isAdminUser, pinned } = require('./_shared');
+const { loadConfig, getConfig, settingsOverrides, dropSettingsCache, loadPricing, json, parseBody, sb, checkAdmin, adminLogin, adminRefresh, authConfigured, authAdmin, isAdminUser, pinned } = require('./_shared');
 
 const toApi = r => ({ id: r.id, protocol: r.protocol, status: r.status, createdAt: r.created_at, participants: r.participants, payment: r.payment, info: r.info || null });
 
@@ -38,8 +38,8 @@ exports.handler = async event => {
       if (!cur.ok || !cur.data.length) return json(404, { error: 'Inscrição não encontrada.' });
       const row = cur.data[0], old = row.payment, P = loadPricing();
       if (row.status === 'cancelada') return json(409, { error: 'Esta inscrição está cancelada.' });
-      if (old.paid || (old.plan && old.plan.some(x => x.paid))) return json(409, { error: 'Já existe pagamento registrado nesta inscrição. Desfaça os pagamentos antes de trocar a forma.' });
-      const q = P.quote(row.participants, { method: b.method, installments: b.installments, combo: !!old.combo }, loadConfig());
+      if (old.paid || (old.deposits && old.deposits.length) || (old.plan && old.plan.some(x => x.paid))) return json(409, { error: 'Já existe pagamento registrado nesta inscrição. Desfaça os pagamentos antes de trocar a forma.' });
+      const q = P.quote(row.participants, { method: b.method, installments: b.installments, combo: !!old.combo }, await getConfig());
       if (q.error) return json(400, { error: q.error });
       const c = q.calc, label = p => p.method === 'pix' ? 'Pix' : p.method === 'crediario' ? `Crediário ${p.installments}x` : `Cartão ${p.installments}x`;
       const payment = { ...old, method: c.method, installments: c.installments, feePercent: c.fee, subtotal: c.subtotal, discount: c.discount, combo: c.comboOk, total: c.total, paid: false };
@@ -49,6 +49,38 @@ exports.handler = async event => {
       const up = await sb(`registrations?id=eq.${b.id}`, { method: 'PATCH', prefer: 'return=minimal', body: { payment } });
       if (!up.ok) throw new Error('db');
       return json(200, { ok: true });
+    }
+
+    // Registrar um valor pago (entrada) e desfazer um lançamento
+    if (event.httpMethod === 'POST' && (action === 'payment-add' || action === 'payment-remove')) {
+      const b = parseBody(event);
+      if (!/^[0-9a-f-]{36}$/i.test(String(b.id))) return json(400, { error: 'ID inválido.' });
+      const cur = await sb(`registrations?select=status,payment&id=eq.${b.id}`);
+      if (!cur.ok || !cur.data.length) return json(404, { error: 'Inscrição não encontrada.' });
+      const reg = { status: cur.data[0].status, payment: cur.data[0].payment }, P = loadPricing();
+      const r = action === 'payment-add' ? P.addDeposit(reg, b.amount, event.adminEmail, b.note) : P.removeDeposit(reg, parseInt(b.index, 10), event.adminEmail);
+      if (r.error) return json(400, { error: r.error });
+      const up = await sb(`registrations?id=eq.${b.id}`, { method: 'PATCH', prefer: 'return=minimal', body: { status: reg.status, payment: reg.payment } });
+      if (!up.ok) throw new Error('db');
+      return json(200, { ok: true, status: reg.status, rest: r.rest });
+    }
+
+    // Configurações (valores do próximo turno): ficam na tabela "settings"
+    if (action === 'settings') {
+      const base = loadConfig();
+      if (event.httpMethod === 'GET') {
+        const t = await sb('settings?select=value,updated_at&key=eq.overrides');
+        const eff = loadPricing().applyOverrides(base, t.ok && t.data && t.data[0] ? t.data[0].value : null);
+        return json(200, { ready: t.ok, prices: eff.prices, discountPercent: loadPricing().discountPercent(eff), defaults: { prices: base.prices, discountPercent: loadPricing().discountPercent(base) }, by: t.ok && t.data && t.data[0] ? t.data[0].value.by || null : null, updatedAt: t.ok && t.data && t.data[0] ? t.data[0].updated_at : null });
+      }
+      if (event.httpMethod === 'POST') {
+        const v = loadPricing().sanitizeSettings(parseBody(event));
+        if (v.error) return json(400, { error: v.error });
+        const up = await sb('settings?on_conflict=key', { method: 'POST', prefer: 'resolution=merge-duplicates,return=minimal', body: { key: 'overrides', value: { ...v.value, by: event.adminEmail || null }, updated_at: new Date().toISOString() } });
+        if (!up.ok) return json(409, { error: 'Falta criar a tabela de configurações no Supabase (rode o SQL indicado na tela).' });
+        dropSettingsCache();
+        return json(200, { ok: true });
+      }
     }
 
     // ---- Usuários do painel (só no modo e-mail + senha) ----
@@ -89,7 +121,7 @@ exports.handler = async event => {
     if (event.httpMethod === 'GET' && action === 'data') {
       const r = await sb('registrations?select=*&order=created_at.asc');
       if (!r.ok) throw new Error('db');
-      return json(200, { registrations: r.data.map(toApi), waitlist: [], registrationOpen: loadConfig().registrationOpen, capacity: loadConfig().capacity || null });
+      return json(200, { registrations: r.data.map(toApi), waitlist: [], registrationOpen: loadConfig().registrationOpen, capacity: loadConfig().capacity || null, prices: (await getConfig()).prices });
     }
 
     if (event.httpMethod === 'POST' && action === 'status') {
@@ -102,7 +134,10 @@ exports.handler = async event => {
       if (reg.payment.plan) {
         if (b.status === 'confirmada') return json(400, { error: 'Este pagamento é parcelado: marque as parcelas como pagas.' });
         reg.status = b.status; loadPricing().syncPlan(reg);
-      } else { reg.status = b.status; reg.payment = { ...reg.payment, paid: b.status === 'confirmada' }; }
+      } else {
+        reg.status = b.status; const P = loadPricing(), dep = (reg.payment.deposits || []).length;
+        reg.payment = { ...reg.payment, paid: b.status === 'confirmada' && (!dep || P.netDue(reg.payment) - P.depositsSum(reg.payment) <= 0.001) };
+      }
       loadPricing().logEvent(reg.payment, event.adminEmail, b.status);
       const up = await sb(`registrations?id=eq.${b.id}`, { method: 'PATCH', prefer: 'return=minimal', body: { status: reg.status, payment: reg.payment } });
       if (!up.ok) throw new Error('db');
@@ -132,9 +167,9 @@ exports.handler = async event => {
       const r = await sb('registrations?select=*&order=created_at.asc');
       if (!r.ok) throw new Error('db');
       const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-      const rows = [['Protocolo', 'Status', 'Data', 'Nome', 'Idade', 'CPF', 'Telefone', 'Convidado por', 'Acomodação', 'Pagamento', 'Parcelas', 'Parcelas pagas', 'Total da inscrição', 'Valor líquido (organização)', 'Aprovado por', 'Aprovado em', 'Contato de emergência', 'Telefone de emergência', 'Alergia', 'Restrição alimentar', 'Medicamento controlado', 'Acessibilidade', 'Autorização de menores', 'Uso de imagem']];
+      const rows = [['Protocolo', 'Status', 'Data', 'Nome', 'Idade', 'CPF', 'Telefone', 'Convidado por', 'Acomodação', 'Pagamento', 'Parcelas', 'Parcelas pagas', 'Total da inscrição', 'Valor líquido (organização)', 'Valor já recebido', 'Aprovado por', 'Aprovado em', 'Contato de emergência', 'Telefone de emergência', 'Alergia', 'Restrição alimentar', 'Medicamento controlado', 'Acessibilidade', 'Autorização de menores', 'Uso de imagem']];
       for (const x of r.data) for (const p of x.participants)
-        rows.push([x.protocol, x.status, x.created_at, p.name, p.age, p.cpf, p.phone, p.district, p.lodging, x.payment.method, x.payment.installments, x.payment.plan ? x.payment.plan.filter(i => i.paid).length + '/' + x.payment.plan.length : '', x.payment.total, x.payment.method === 'cartao' ? x.payment.subtotal : x.payment.total, ...(x.status === 'confirmada' ? (a => [a ? a.by : '', a ? a.at : ''])(loadPricing().approvedBy(x.payment)) : ['', '']), ...infoCols(x, p, p === x.participants[0])]);
+        rows.push([x.protocol, x.status, x.created_at, p.name, p.age, p.cpf, p.phone, p.district, p.lodging, x.payment.method, x.payment.installments, x.payment.plan ? x.payment.plan.filter(i => i.paid).length + '/' + x.payment.plan.length : '', x.payment.total, x.payment.method === 'cartao' ? x.payment.subtotal : x.payment.total, loadPricing().received(x), ...(x.status === 'confirmada' ? (a => [a ? a.by : '', a ? a.at : ''])(loadPricing().approvedBy(x.payment)) : ['', '']), ...infoCols(x, p, p === x.participants[0])]);
       return {
         statusCode: 200,
         headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="inscricoes.csv"', 'Cache-Control': 'no-store' },

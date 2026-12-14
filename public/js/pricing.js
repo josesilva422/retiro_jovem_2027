@@ -159,5 +159,60 @@
     return { value: { emergency: { name, phone, relation }, imageConsent: info.imageConsent === true, minors: { any: anyMinor, accompanied, authorizationRequired: required, authorizationAck: ack } } };
   }
 
-  return { compute, quote, plan, syncPlan, planInfo, checkInfo, checkHealth, cardOptions, band, crediarioOpen, cardAllowed, discountPercent, logEvent, approvedBy, phoneDigits };
+  // ---- Valor pago em parcelas livres (entrada + restante depois), só para Pix/cartão (o crediário tem as suas parcelas) ----
+  const netDue = payment => (payment.method === 'cartao' ? payment.subtotal : payment.total) || 0;   // o que a organização recebe
+  const depositsSum = payment => r2((payment.deposits || []).reduce((s, d) => s + (Number(d.amount) || 0), 0));
+  // Quanto da inscrição já foi recebido (líquido da organização)
+  const received = reg => {
+    const pay = reg.payment;
+    if (pay.plan) return r2(pay.plan.filter(i => i.paid).reduce((a, i) => a + i.amount, 0));
+    if ((pay.deposits || []).length) return Math.min(depositsSum(pay), r2(netDue(pay)));
+    return reg.status === 'confirmada' ? r2(netDue(pay)) : 0;
+  };
+  const fmtBrl = n => 'R$ ' + Number(n).toFixed(2).replace('.', ',');
+  function addDeposit(reg, amount, by, note) {
+    const pay = reg.payment;
+    if (reg.status === 'cancelada') return { error: 'Esta inscrição está cancelada.' };
+    if (pay.plan) return { error: 'Esta inscrição é parcelada (crediário): marque as parcelas como pagas.' };
+    const a = r2(Number(String(amount).replace(',', '.')));
+    if (!(a > 0)) return { error: 'Informe um valor maior que zero.' };
+    const left = r2(netDue(pay) - depositsSum(pay));
+    if (a > left + 0.001) return { error: 'O valor é maior que o restante (' + fmtBrl(left) + ').' };
+    const before = reg.status;
+    pay.deposits = [...(pay.deposits || []), { amount: a, at: new Date().toISOString(), by: String(by || 'não identificado').slice(0, 120), ...(note ? { note: String(note).slice(0, 80) } : {}) }];
+    const rest = r2(netDue(pay) - depositsSum(pay));
+    pay.paid = rest <= 0.001;
+    if (reg.status === 'pre-cadastro') reg.status = 'confirmada';   // a primeira entrada garante a vaga (como a 1ª parcela do crediário)
+    logEvent(pay, by, 'pagamento-parcial', fmtBrl(a) + (rest > 0.001 ? ' · falta ' + fmtBrl(rest) : ' · quitado'));
+    if (reg.status !== before) logEvent(pay, by, 'confirmada', 'Entrada de ' + fmtBrl(a));
+    return { ok: true, rest, status: reg.status };
+  }
+  function removeDeposit(reg, index, by) {
+    const pay = reg.payment, d = (pay.deposits || [])[index];
+    if (!d) return { error: 'Pagamento não encontrado.' };
+    pay.deposits = pay.deposits.filter((_, i) => i !== index);
+    if (!pay.deposits.length) delete pay.deposits;
+    pay.paid = r2(netDue(pay) - depositsSum(pay)) <= 0.001 && (pay.deposits || []).length > 0;
+    logEvent(pay, by, 'pagamento-desfeito', fmtBrl(d.amount));
+    return { ok: true };
+  }
+
+  // ---- Configurações editáveis no painel (valores do próximo turno) ----
+  const money = v => { const n = Number(String(v == null ? '' : v).replace(',', '.')); return Number.isFinite(n) ? r2(n) : NaN; };
+  function sanitizeSettings(b) {
+    b = b || {};
+    const camping = money(b.prices && b.prices.camping), dormitorio = money(b.prices && b.prices.dormitorio), disc = money(b.discountPercent);
+    if (!(camping > 0 && camping <= 5000) || !(dormitorio > 0 && dormitorio <= 5000)) return { error: 'Informe valores válidos para camping e dormitório (entre R$ 1 e R$ 5.000).' };
+    if (!(disc >= 0 && disc <= 50)) return { error: 'O desconto deve ficar entre 0% e 50%.' };
+    return { value: { prices: { camping, dormitorio }, discountPercent: disc } };
+  }
+  function applyOverrides(cfg, ov) {
+    if (!ov || typeof ov !== 'object') return cfg;
+    const out = { ...cfg, prices: { ...cfg.prices } };
+    if (ov.prices) for (const k of ['camping', 'dormitorio']) if (Number(ov.prices[k]) > 0) out.prices[k] = Number(ov.prices[k]);
+    if (Number.isFinite(Number(ov.discountPercent)) && ov.discountPercent !== null) out.discountPercent = Number(ov.discountPercent);
+    return out;
+  }
+
+  return { compute, quote, plan, syncPlan, planInfo, checkInfo, checkHealth, cardOptions, band, crediarioOpen, cardAllowed, discountPercent, logEvent, approvedBy, phoneDigits, netDue, depositsSum, received, addDeposit, removeDeposit, sanitizeSettings, applyOverrides };
 });

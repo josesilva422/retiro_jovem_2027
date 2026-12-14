@@ -61,6 +61,18 @@ async function sb(pathAndQuery, { method = 'GET', body, prefer } = {}) {
   return { ok: res.ok, status: res.status, data };
 }
 
+// Configurações editadas no painel (tabela "settings"): sobrescrevem preços e desconto do config.json.
+// Se a tabela não existir ou falhar, vale o config.json. Cache curto para não consultar o banco a cada visita.
+let _ov = { at: 0, v: null };
+async function settingsOverrides(force) {
+  if (!force && Date.now() - _ov.at < 20000) return _ov.v;
+  let v = null;
+  try { const r = await sb('settings?select=value&key=eq.overrides'); if (r.ok && r.data && r.data.length) v = r.data[0].value; } catch { /* usa o config.json */ }
+  _ov = { at: Date.now(), v }; return v;
+}
+async function getConfig(force) { return loadPricing().applyOverrides(loadConfig(), await settingsOverrides(force)); }
+function dropSettingsCache() { _ov = { at: 0, v: null }; }
+
 function validCpf(raw) {
   const c = String(raw).replace(/\D/g, '');
   if (c.length !== 11 || /^(\d)\1{10}$/.test(c)) return false;
@@ -180,4 +192,4 @@ async function checkAdmin(event) {
   return { status: 401, error: 'Sessão inválida. Entre novamente.' };
 }
 
-module.exports = { loadConfig, loadPricing, json, parseBody, sb, validatePerson, checkAdmin, adminLogin, adminRefresh, authConfigured, authAdmin, isAdminUser, pinned };
+module.exports = { getConfig, settingsOverrides, dropSettingsCache, loadConfig, loadPricing, json, parseBody, sb, validatePerson, checkAdmin, adminLogin, adminRefresh, authConfigured, authAdmin, isAdminUser, pinned };

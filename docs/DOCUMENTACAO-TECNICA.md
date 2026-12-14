@@ -171,6 +171,8 @@ Todas as rotas `/api/*` são redirecionadas pelo `netlify.toml` para as funçõe
 | `data` | GET | Lista todas as inscrições. |
 | `status` | POST | Confirma, cancela ou desfaz uma inscrição. |
 | `installment` | POST | Marca ou desmarca uma parcela do crediário. |
+| `payment-add` / `payment-remove` | POST | Registra ou desfaz um valor pago (entrada) em Pix/cartão; guarda em `payment.deposits`. A 1ª entrada confirma a inscrição; ao quitar, `payment.paid = true`. |
+| `settings` | GET / POST | Lê e salva os valores (camping, dormitório e desconto) na tabela `settings`. |
 | `export.csv` | GET | Exporta o CSV (inclui saúde, emergência e valor líquido). |
 | `users` | GET / POST | Lista e cria usuários do painel. |
 | `user-delete` | POST | Remove um usuário criado pelo painel. |
@@ -240,7 +242,13 @@ Depois de criar ou alterar uma variável, faça um novo deploy (**Deploys → Tr
 ### Abrir ou fechar inscrições
 `config.json` → `"registrationOpen": true|false` e push, ou variável `REGISTRATION_OPEN` + novo deploy.
 
-### Alterar valores e taxas
+### Alterar valores no painel (ex.: segundo turno)
+Botão **Configurações** do painel: altera camping, dormitório e o desconto. Vale só para **novas inscrições** (quem já se inscreveu mantém o valor). Os valores ficam na tabela `settings` do Supabase (rode o trecho `settings` de `supabase/schema.sql` uma vez); sem a tabela, valem os de `config.json`.
+
+### Valor pago em partes
+No detalhe da inscrição (Pix/cartão), **Valor pago** registra entradas; o painel mostra "já pago" e "falta pagar", e o resumo do topo soma só o que foi recebido.
+
+### Alterar valores e taxas (config.json)
 Edite `prices`, `discountPercent` e `installmentFees` em `config.json`. As taxas são calculadas por dentro (preço ÷ (1 − taxa)); a cada nova tabela da InfinitePay, recalcule a taxa de cada parcela a partir dos valores de R$ 220.
 
 ### Usuários do painel

@@ -22,3 +22,12 @@ revoke all on public.registrations from anon, authenticated;
 
 -- Se a tabela já existia (versão anterior), rode também esta linha:
 alter table public.registrations add column if not exists info jsonb;
+
+-- Configurações editadas no painel (valores do próximo turno). Rode uma vez:
+create table if not exists public.settings (
+  key text primary key,
+  value jsonb not null,
+  updated_at timestamptz not null default now()
+);
+alter table public.settings enable row level security;
+revoke all on public.settings from anon, authenticated;
