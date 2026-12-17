@@ -40,7 +40,7 @@ exports.handler = async event => {
       return json(409, { error: `${who.name} já possui pré-cadastro com esse CPF.` });
     }
 
-    const payment = { method: calc.method, installments: calc.installments, feePercent: calc.fee, subtotal: calc.subtotal, discount: calc.discount, combo: calc.comboOk, total: calc.total, paid: false };
+    const payment = { method: calc.method, installments: calc.installments, feePercent: calc.fee, subtotal: calc.subtotal, discount: calc.discount, combo: calc.comboOk, total: calc.total, paid: false, lot: cfg.lot.number, prices: cfg.prices, discountPercent: loadPricing().discountPercent(cfg) };
     const pl = loadPricing().plan(calc, new Date().toISOString());
     if (pl) payment.plan = pl;
 

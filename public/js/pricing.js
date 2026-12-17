@@ -204,15 +204,36 @@
     const camping = money(b.prices && b.prices.camping), dormitorio = money(b.prices && b.prices.dormitorio), disc = money(b.discountPercent);
     if (!(camping > 0 && camping <= 5000) || !(dormitorio > 0 && dormitorio <= 5000)) return { error: 'Informe valores válidos para camping e dormitório (entre R$ 1 e R$ 5.000).' };
     if (!(disc >= 0 && disc <= 50)) return { error: 'O desconto deve ficar entre 0% e 50%.' };
-    return { value: { prices: { camping, dormitorio }, discountPercent: disc } };
+    const l = b.lot || {}, number = l.number == null || l.number === '' ? 1 : Number(l.number), date = String(l.date || '');
+    if (!(Number.isInteger(number) && number >= 1 && number <= 20)) return { error: 'O número do lote deve ser de 1 a 20.' };
+    if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return { error: 'Data de virada inválida.' };
+    const blank = v => v == null || String(v).trim() === '';
+    let next = null;
+    if (!blank(l.prices && l.prices.camping) || !blank(l.prices && l.prices.dormitorio)) {
+      next = { camping: money(l.prices.camping), dormitorio: money(l.prices.dormitorio) };
+      if (!(next.camping > 0 && next.camping <= 5000) || !(next.dormitorio > 0 && next.dormitorio <= 5000)) return { error: 'No próximo lote, preencha os dois valores (camping e dormitório) ou deixe os dois vazios.' };
+      if (!date) return { error: 'Para trocar os valores automaticamente, informe a data da virada.' };
+    }
+    return { value: { prices: { camping, dormitorio }, discountPercent: disc, lot: { number, date, prices: next } } };
   }
-  function applyOverrides(cfg, ov) {
-    if (!ov || typeof ov !== 'object') return cfg;
-    const out = { ...cfg, prices: { ...cfg.prices } };
+  function applyOverrides(cfg, ov, now) {
+    ov = ov && typeof ov === 'object' ? ov : {};
+    // basePrices = valores do 1º lote (config.json), usados nas inscrições antigas que não guardaram o valor
+    const out = { ...cfg, prices: { ...cfg.prices }, basePrices: cfg.prices, baseDiscountPercent: discountPercent(cfg) };
     if (ov.prices) for (const k of ['camping', 'dormitorio']) if (Number(ov.prices[k]) > 0) out.prices[k] = Number(ov.prices[k]);
-    if (Number.isFinite(Number(ov.discountPercent)) && ov.discountPercent !== null) out.discountPercent = Number(ov.discountPercent);
+    if (ov.discountPercent != null && Number.isFinite(Number(ov.discountPercent))) out.discountPercent = Number(ov.discountPercent);
+    // Lotes: na data da virada (00h de Brasília) passam a valer os valores do próximo lote, se informados
+    const lot = ov.lot || cfg.lot || {};
+    let number = Number(lot.number) || 1, next = null;
+    if (lot.date) {
+      if ((now || new Date()) >= new Date(lot.date + 'T00:00:00-03:00')) { if (lot.prices) { out.prices = { ...out.prices, ...lot.prices }; number += 1; } }
+      else next = { date: lot.date, number: number + 1 };
+    }
+    out.lot = { number, next };
     return out;
   }
+  // Regras com que uma inscrição foi feita: o valor dela não muda quando vira o lote
+  const cfgFor = (cfg, payment) => ({ ...cfg, prices: payment.prices || cfg.basePrices || cfg.prices, discountPercent: payment.discountPercent != null ? payment.discountPercent : (cfg.baseDiscountPercent != null ? cfg.baseDiscountPercent : cfg.discountPercent) });
 
-  return { compute, quote, plan, syncPlan, planInfo, checkInfo, checkHealth, cardOptions, band, crediarioOpen, cardAllowed, discountPercent, logEvent, approvedBy, phoneDigits, netDue, depositsSum, received, addDeposit, removeDeposit, sanitizeSettings, applyOverrides };
+  return { compute, quote, plan, syncPlan, planInfo, checkInfo, checkHealth, cardOptions, band, crediarioOpen, cardAllowed, discountPercent, logEvent, approvedBy, phoneDigits, netDue, depositsSum, received, addDeposit, removeDeposit, sanitizeSettings, applyOverrides, cfgFor };
 });

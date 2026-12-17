@@ -1,4 +1,5 @@
 const { loadConfig, getConfig, settingsOverrides, dropSettingsCache, loadPricing, json, parseBody, sb, checkAdmin, adminLogin, adminRefresh, authConfigured, authAdmin, isAdminUser, pinned } = require('./_shared');
+const { sanitizeContent, MAX_BYTES } = require('./_content');
 
 const toApi = r => ({ id: r.id, protocol: r.protocol, status: r.status, createdAt: r.created_at, participants: r.participants, payment: r.payment, info: r.info || null });
 
@@ -39,7 +40,7 @@ exports.handler = async event => {
       const row = cur.data[0], old = row.payment, P = loadPricing();
       if (row.status === 'cancelada') return json(409, { error: 'Esta inscrição está cancelada.' });
       if (old.paid || (old.deposits && old.deposits.length) || (old.plan && old.plan.some(x => x.paid))) return json(409, { error: 'Já existe pagamento registrado nesta inscrição. Desfaça os pagamentos antes de trocar a forma.' });
-      const q = P.quote(row.participants, { method: b.method, installments: b.installments, combo: !!old.combo }, await getConfig());
+      const q = P.quote(row.participants, { method: b.method, installments: b.installments, combo: !!old.combo }, P.cfgFor(await getConfig(), old));
       if (q.error) return json(400, { error: q.error });
       const c = q.calc, label = p => p.method === 'pix' ? 'Pix' : p.method === 'crediario' ? `Crediário ${p.installments}x` : `Cartão ${p.installments}x`;
       const payment = { ...old, method: c.method, installments: c.installments, feePercent: c.fee, subtotal: c.subtotal, discount: c.discount, combo: c.comboOk, total: c.total, paid: false };
@@ -71,7 +72,9 @@ exports.handler = async event => {
       if (event.httpMethod === 'GET') {
         const t = await sb('settings?select=value,updated_at&key=eq.overrides');
         const eff = loadPricing().applyOverrides(base, t.ok && t.data && t.data[0] ? t.data[0].value : null);
-        return json(200, { ready: t.ok, prices: eff.prices, discountPercent: loadPricing().discountPercent(eff), defaults: { prices: base.prices, discountPercent: loadPricing().discountPercent(base) }, by: t.ok && t.data && t.data[0] ? t.data[0].value.by || null : null, updatedAt: t.ok && t.data && t.data[0] ? t.data[0].updated_at : null });
+        const raw = (t.ok && t.data && t.data[0] && t.data[0].value.lot) || base.lot || {};
+        const lot = eff.lot.number !== (Number(raw.number) || 1) ? { number: eff.lot.number, date: '', prices: null } : raw;
+        return json(200, { ready: t.ok, lot, prices: eff.prices, discountPercent: loadPricing().discountPercent(eff), defaults: { prices: base.prices, discountPercent: loadPricing().discountPercent(base) }, by: t.ok && t.data && t.data[0] ? t.data[0].value.by || null : null, updatedAt: t.ok && t.data && t.data[0] ? t.data[0].updated_at : null });
       }
       if (event.httpMethod === 'POST') {
         const v = loadPricing().sanitizeSettings(parseBody(event));
@@ -80,6 +83,26 @@ exports.handler = async event => {
         if (!up.ok) return json(409, { error: 'Falta criar a tabela de configurações no Supabase (rode o SQL indicado na tela).' });
         dropSettingsCache();
         return json(200, { ok: true });
+      }
+    }
+
+    // Informações do site (programação, line-up, local, novidades, fotos)
+    if (action === 'content') {
+      if (event.httpMethod === 'GET') {
+        const r = await sb('settings?select=value&key=eq.content');
+        if (!r.ok) return json(409, { error: 'Falta criar a tabela de configurações no Supabase (veja a aba Valores).' });
+        return json(200, { content: r.data.length ? r.data[0].value : null });
+      }
+      if (event.httpMethod === 'POST') {
+        const b = parseBody(event, MAX_BYTES);
+        if (b.reset) {
+          const del = await sb('settings?key=eq.content', { method: 'DELETE', prefer: 'return=minimal' });
+          return del.ok ? json(200, { ok: true }) : json(500, { error: 'Não foi possível restaurar.' });
+        }
+        const v = sanitizeContent(b);
+        if (v.error) return json(400, { error: v.error });
+        const up = await sb('settings?on_conflict=key', { method: 'POST', prefer: 'resolution=merge-duplicates,return=minimal', body: { key: 'content', value: v.value, updated_at: new Date().toISOString() } });
+        return up.ok ? json(200, { ok: true }) : json(500, { error: 'Não foi possível salvar.' });
       }
     }
 
@@ -167,9 +190,9 @@ exports.handler = async event => {
       const r = await sb('registrations?select=*&order=created_at.asc');
       if (!r.ok) throw new Error('db');
       const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-      const rows = [['Protocolo', 'Status', 'Data', 'Nome', 'Idade', 'CPF', 'Telefone', 'Convidado por', 'Acomodação', 'Pagamento', 'Parcelas', 'Parcelas pagas', 'Total da inscrição', 'Valor líquido (organização)', 'Valor já recebido', 'Aprovado por', 'Aprovado em', 'Contato de emergência', 'Telefone de emergência', 'Alergia', 'Restrição alimentar', 'Medicamento controlado', 'Acessibilidade', 'Autorização de menores', 'Uso de imagem']];
+      const rows = [['Protocolo', 'Status', 'Data', 'Nome', 'Idade', 'CPF', 'Telefone', 'Convidado por', 'Acomodação', 'Pagamento', 'Parcelas', 'Parcelas pagas', 'Total da inscrição', 'Valor líquido (organização)', 'Valor já recebido', 'Lote', 'Aprovado por', 'Aprovado em', 'Contato de emergência', 'Telefone de emergência', 'Alergia', 'Restrição alimentar', 'Medicamento controlado', 'Acessibilidade', 'Autorização de menores', 'Uso de imagem']];
       for (const x of r.data) for (const p of x.participants)
-        rows.push([x.protocol, x.status, x.created_at, p.name, p.age, p.cpf, p.phone, p.district, p.lodging, x.payment.method, x.payment.installments, x.payment.plan ? x.payment.plan.filter(i => i.paid).length + '/' + x.payment.plan.length : '', x.payment.total, x.payment.method === 'cartao' ? x.payment.subtotal : x.payment.total, loadPricing().received(x), ...(x.status === 'confirmada' ? (a => [a ? a.by : '', a ? a.at : ''])(loadPricing().approvedBy(x.payment)) : ['', '']), ...infoCols(x, p, p === x.participants[0])]);
+        rows.push([x.protocol, x.status, x.created_at, p.name, p.age, p.cpf, p.phone, p.district, p.lodging, x.payment.method, x.payment.installments, x.payment.plan ? x.payment.plan.filter(i => i.paid).length + '/' + x.payment.plan.length : '', x.payment.total, x.payment.method === 'cartao' ? x.payment.subtotal : x.payment.total, loadPricing().received(x), x.payment.lot || 1, ...(x.status === 'confirmada' ? (a => [a ? a.by : '', a ? a.at : ''])(loadPricing().approvedBy(x.payment)) : ['', '']), ...infoCols(x, p, p === x.participants[0])]);
       return {
         statusCode: 200,
         headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="inscricoes.csv"', 'Cache-Control': 'no-store' },

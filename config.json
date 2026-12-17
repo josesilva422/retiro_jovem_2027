@@ -51,6 +51,10 @@
     }
   ],
   "discountPercent": 10,
+  "lot": {
+    "number": 1,
+    "date": "2026-12-20"
+  },
   "maxInstallments": 12,
   "combo": {
     "minParticipants": 3

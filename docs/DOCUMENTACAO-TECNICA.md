@@ -173,6 +173,7 @@ Todas as rotas `/api/*` são redirecionadas pelo `netlify.toml` para as funçõe
 | `installment` | POST | Marca ou desmarca uma parcela do crediário. |
 | `payment-add` / `payment-remove` | POST | Registra ou desfaz um valor pago (entrada) em Pix/cartão; guarda em `payment.deposits`. A 1ª entrada confirma a inscrição; ao quitar, `payment.paid = true`. |
 | `settings` | GET / POST | Lê e salva os valores (camping, dormitório e desconto) na tabela `settings`. |
+| `content` | GET / POST | Lê, salva ou restaura as informações do site (programação, line-up, local, novidades, fotos). |
 | `export.csv` | GET | Exporta o CSV (inclui saúde, emergência e valor líquido). |
 | `users` | GET / POST | Lista e cria usuários do painel. |
 | `user-delete` | POST | Remove um usuário criado pelo painel. |
@@ -244,6 +245,12 @@ Depois de criar ou alterar uma variável, faça um novo deploy (**Deploys → Tr
 
 ### Alterar valores no painel (ex.: segundo turno)
 Botão **Configurações** do painel: altera camping, dormitório e o desconto. Vale só para **novas inscrições** (quem já se inscreveu mantém o valor). Os valores ficam na tabela `settings` do Supabase (rode o trecho `settings` de `supabase/schema.sql` uma vez); sem a tabela, valem os de `config.json`.
+
+### Informações do site pelo painel
+**Configurações → Informações do site**: programação, line-up, local, novidades e fotos. Salvo em `settings` (linha `content`); o site busca em `/api/content` e, sem nada salvo, usa `public/js/content.js`. "Voltar ao original" apaga o que foi salvo. As fotos enviadas são reduzidas no navegador.
+
+### Lotes
+`config.json` → `lot` (número e data da virada), editável em **Configurações → Valores**. Antes da data o site avisa da virada; se os valores do próximo lote estiverem preenchidos, passam a valer à 00h (Brasília) da data. Cada inscrição guarda o lote, os preços e o desconto (`payment.lot`, `payment.prices`, `payment.discountPercent`): o valor dela não muda, nem ao trocar a forma de pagamento. Inscrições antigas sem esses campos usam os preços do `config.json` (1º lote).
 
 ### Valor pago em partes
 No detalhe da inscrição (Pix/cartão), **Valor pago** registra entradas; o painel mostra "já pago" e "falta pagar", e o resumo do topo soma só o que foi recebido.

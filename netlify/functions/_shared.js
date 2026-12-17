@@ -35,9 +35,9 @@ const json = (status, body, headers = {}) => ({
   body: JSON.stringify(body)
 });
 
-function parseBody(event) {
+function parseBody(event, limit = 200_000) {
   const raw = event.isBase64Encoded ? Buffer.from(event.body || '', 'base64').toString() : (event.body || '');
-  if (raw.length > 200_000) { const e = new Error('too-large'); throw e; }
+  if (raw.length > limit) { const e = new Error('too-large'); throw e; }
   try { return JSON.parse(raw || '{}'); } catch { throw new Error('bad-json'); }
 }
 

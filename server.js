@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const Pricing = require('./public/js/pricing.js');
+const { sanitizeContent, MAX_BYTES } = require('./netlify/functions/_content.js');
 
 const PORT = process.env.PORT || 3000;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'troque-esta-senha';
@@ -44,10 +45,10 @@ function send(res, status, body, headers = {}) {
   });
   res.end(isObj ? JSON.stringify(body) : body);
 }
-function readBody(req) {
+function readBody(req, limit = 200_000) {
   return new Promise((resolve, reject) => {
     let size = 0; const chunks = [];
-    req.on('data', c => { size += c.length; if (size > 200_000) { reject(new Error('too-large')); req.destroy(); } else chunks.push(c); });
+    req.on('data', c => { size += c.length; if (size > limit) { reject(new Error('too-large')); req.destroy(); } else chunks.push(c); });
     req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(chunks).toString() || '{}')); } catch { reject(new Error('bad-json')); } });
     req.on('error', reject);
   });
@@ -122,6 +123,11 @@ async function handleApi(req, res, url) {
     return send(res, 200, { ...pub, pixKey: cfg.pix.key, pixHolder: cfg.pix.holder });
   }
 
+  if (req.method === 'GET' && url.pathname === '/api/content') {
+    const c = readJson(path.join(DATA, 'content.json'));
+    return send(res, 200, Array.isArray(c) ? {} : c);
+  }
+
   if (req.method === 'POST' && url.pathname === '/api/waitlist') {
     if (limited(ip)) return send(res, 429, { error: 'Muitas tentativas. Tente mais tarde.' });
     const b = await readBody(req);
@@ -171,7 +177,7 @@ async function handleApi(req, res, url) {
       createdAt: new Date().toISOString(),
       participants,
       info: inf.value,
-      payment: { method: calc.method, installments: calc.installments, feePercent: calc.fee, subtotal: calc.subtotal, discount: calc.discount, combo: calc.comboOk, total: calc.total, paid: false }
+      payment: { method: calc.method, installments: calc.installments, feePercent: calc.fee, subtotal: calc.subtotal, discount: calc.discount, combo: calc.comboOk, total: calc.total, paid: false, lot: cfg.lot.number, prices: cfg.prices, discountPercent: Pricing.discountPercent(cfg) }
     };
     const pl = Pricing.plan(calc, reg.createdAt);
     if (pl) reg.payment.plan = pl;
@@ -241,7 +247,7 @@ async function handleApi(req, res, url) {
       if (!r) return send(res, 404, { error: 'Inscrição não encontrada.' });
       if (r.status === 'cancelada') return send(res, 409, { error: 'Esta inscrição está cancelada.' });
       if (r.payment.paid || (r.payment.deposits && r.payment.deposits.length) || (r.payment.plan && r.payment.plan.some(x => x.paid))) return send(res, 409, { error: 'Já existe pagamento registrado nesta inscrição. Desfaça os pagamentos antes de trocar a forma.' });
-      const q = Pricing.quote(r.participants, { method: b.method, installments: b.installments, combo: !!r.payment.combo }, cfg);
+      const q = Pricing.quote(r.participants, { method: b.method, installments: b.installments, combo: !!r.payment.combo }, Pricing.cfgFor(cfg, r.payment));
       if (q.error) return send(res, 400, { error: q.error });
       const c = q.calc, label = p => p.method === 'pix' ? 'Pix' : p.method === 'crediario' ? 'Crediário ' + p.installments + 'x' : 'Cartão ' + p.installments + 'x';
       const old = r.payment, payment = { ...old, method: c.method, installments: c.installments, feePercent: c.fee, subtotal: c.subtotal, discount: c.discount, combo: c.comboOk, total: c.total, paid: false };
@@ -266,12 +272,27 @@ async function handleApi(req, res, url) {
       const base = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'));
       if (req.method === 'GET') {
         const eff = loadConfig();
-        return send(res, 200, { ready: true, prices: eff.prices, discountPercent: Pricing.discountPercent(eff), defaults: { prices: base.prices, discountPercent: Pricing.discountPercent(base) } });
+        const ov = readJson(path.join(DATA, 'settings.json')), raw = (!Array.isArray(ov) && ov.lot) || base.lot || {};
+        const lot = eff.lot.number !== (Number(raw.number) || 1) ? { number: eff.lot.number, date: '', prices: null } : raw;
+        return send(res, 200, { ready: true, lot, prices: eff.prices, discountPercent: Pricing.discountPercent(eff), defaults: { prices: base.prices, discountPercent: Pricing.discountPercent(base) } });
       }
       if (req.method === 'POST') {
         const v = Pricing.sanitizeSettings(await readBody(req));
         if (v.error) return send(res, 400, { error: v.error });
         writeJson(path.join(DATA, 'settings.json'), { ...v.value, by: 'painel local' });
+        return send(res, 200, { ok: true });
+      }
+    }
+
+    if (url.pathname === '/api/admin/content') {
+      const file = path.join(DATA, 'content.json');
+      if (req.method === 'GET') { const c = readJson(file); return send(res, 200, { content: Array.isArray(c) ? null : c }); }
+      if (req.method === 'POST') {
+        const b = await readBody(req, MAX_BYTES);
+        if (b.reset) { fs.rmSync(file, { force: true }); return send(res, 200, { ok: true }); }
+        const v = sanitizeContent(b);
+        if (v.error) return send(res, 400, { error: v.error });
+        writeJson(file, v.value);
         return send(res, 200, { ok: true });
       }
     }
@@ -294,9 +315,9 @@ async function handleApi(req, res, url) {
 
     if (req.method === 'GET' && url.pathname === '/api/admin/export.csv') {
       const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-      const rows = [['Protocolo', 'Status', 'Data', 'Nome', 'Idade', 'CPF', 'Telefone', 'Convidado por', 'Acomodação', 'Pagamento', 'Parcelas', 'Parcelas pagas', 'Total da inscrição', 'Valor líquido (organização)', 'Valor já recebido', 'Contato de emergência', 'Telefone de emergência', 'Alergia', 'Restrição alimentar', 'Medicamento controlado', 'Acessibilidade', 'Autorização de menores', 'Uso de imagem']];
+      const rows = [['Protocolo', 'Status', 'Data', 'Nome', 'Idade', 'CPF', 'Telefone', 'Convidado por', 'Acomodação', 'Pagamento', 'Parcelas', 'Parcelas pagas', 'Total da inscrição', 'Valor líquido (organização)', 'Valor já recebido', 'Lote', 'Contato de emergência', 'Telefone de emergência', 'Alergia', 'Restrição alimentar', 'Medicamento controlado', 'Acessibilidade', 'Autorização de menores', 'Uso de imagem']];
       for (const r of readJson(REG_FILE)) for (const p of r.participants)
-        rows.push([r.protocol, r.status, r.createdAt, p.name, p.age, p.cpf, p.phone, p.district, p.lodging, r.payment.method, r.payment.installments, r.payment.plan ? r.payment.plan.filter(x => x.paid).length + '/' + r.payment.plan.length : '', r.payment.total, r.payment.method === 'cartao' ? r.payment.subtotal : r.payment.total, Pricing.received(r), ...infoCols(r, p, p === r.participants[0])]);
+        rows.push([r.protocol, r.status, r.createdAt, p.name, p.age, p.cpf, p.phone, p.district, p.lodging, r.payment.method, r.payment.installments, r.payment.plan ? r.payment.plan.filter(x => x.paid).length + '/' + r.payment.plan.length : '', r.payment.total, r.payment.method === 'cartao' ? r.payment.subtotal : r.payment.total, Pricing.received(r), r.payment.lot || 1, ...infoCols(r, p, p === r.participants[0])]);
       return send(res, 200, '﻿' + rows.map(r => r.map(q).join(';')).join('\r\n'),
         { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="inscricoes.csv"' });
     }

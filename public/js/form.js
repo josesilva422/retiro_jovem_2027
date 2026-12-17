@@ -140,6 +140,15 @@
     };
   };
 
+  // ---------- Aviso de virada de lote ----------
+  const lot = cfg.lot || { number: 1, next: null };
+  if (lot.next) {
+    const d = new Date(lot.next.date + 'T12:00:00'), dm = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }), wk = d.toLocaleDateString('pt-BR', { weekday: 'long' });
+    const pill = $('#lotePill'), box = $('#loteBox');
+    if (pill) { pill.innerHTML = `⚠ Virada de lote em <b>${dm}</b>: os valores vão aumentar`; pill.hidden = false; }
+    if (box) { box.innerHTML = `<b>Virada de lote em ${dm}!</b><span>A partir de ${wk}, ${dm}, os valores vão aumentar (${lot.next.number}º lote). Quem fizer o pré-cadastro antes mantém o valor do ${lot.number}º lote.</span>`; box.hidden = false; }
+  }
+
   // ---------- Quadro de valores ----------
   const LODGE = { camping: 'Barraca', dormitorio: 'Dormitório' };
   const ICON = { camping: '⛺', dormitorio: '🛏️' };
@@ -154,13 +163,13 @@
   const priceBox = $('#priceBox');
   if (priceBox) {
     const dpct = Pricing.discountPercent(cfg), dp = Object.fromEntries(Object.keys(cfg.prices).map(k => [k, Math.round(cfg.prices[k] * (1 - dpct / 100) * 100) / 100]));
-    priceBox.innerHTML = `<h3>Valores da inscrição</h3>
-      <div class="price-grid">${['dormitorio', 'camping'].map(k => `<div class="pcard"><span class="pico">${ICON[k]}</span><b>${LODGE[k]}</b><div class="pv">${brl(cfg.prices[k])}</div><small>À vista: <b>${brl(dp[k])}</b> (10% de desconto)</small></div>`).join('')}</div>
+    priceBox.innerHTML = `<h3>Valores da inscrição · ${lot.number}º lote</h3>
+      <div class="price-grid">${['dormitorio', 'camping'].map(k => `<div class="pcard"><span class="pico">${ICON[k]}</span><b>${LODGE[k]}</b><div class="pv">${brl(cfg.prices[k])}</div><small>À vista: <b>${brl(dp[k])}</b> (${dpct}% de desconto)</small></div>`).join('')}</div>
       <ul class="rules">
-        <li><b>À vista (Pix):</b> 10% de desconto.</li>
+        <li><b>À vista (Pix):</b> ${dpct}% de desconto.</li>
         <li><b>Crediário:</b> em 2x ou 3x, uma parcela por mês, sem acréscimo (sem o desconto à vista). As parcelas são acompanhadas pela organização.${untilTxt}</li>
         <li><b>Cartão de crédito:</b> em até ${maxInst}x, com acréscimo da maquininha. ${(cfg.districts||[]).every(d => (cfg.cardDistricts||[]).includes(d)) ? "Disponível para todas as inscrições." : "Disponível para quem foi convidado pelo distrito " + cardWho + "."}</li>
-        <li><b>Combo familiar</b> (a partir de ${minPeople} participantes): 10% de desconto também no pagamento parcelado.</li>
+        <li><b>Combo familiar</b> (a partir de ${minPeople} participantes): ${dpct}% de desconto também no pagamento parcelado.</li>
         <li><b>Faixa etária:</b> de 0 a 4 anos, gratuito · de 5 a 9 anos, meia inscrição · a partir de 10 anos, valor integral.</li>
       </ul>
       <p class="pnote">As regras de faixa etária referem-se ao valor da inscrição. As condições de utilização dos dormitórios serão explicadas no momento da inscrição.</p>`;

@@ -13,6 +13,11 @@
   status = 200
 
 [[redirects]]
+  from = "/api/content"
+  to = "/.netlify/functions/content"
+  status = 200
+
+[[redirects]]
   from = "/api/register"
   to = "/.netlify/functions/register"
   status = 200

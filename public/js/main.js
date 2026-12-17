@@ -1,5 +1,9 @@
-(() => {
-  const C = window.CONTENT;
+(async () => {
+  // Informações editadas no painel têm prioridade; sem resposta, vale o content.js
+  let saved = {};
+  try { saved = await (await fetch('/api/content', AbortSignal.timeout ? { signal: AbortSignal.timeout(4000) } : {})).json(); } catch {}
+  const base = window.CONTENT;
+  const C = saved.program ? { ...base, ...saved, local: { ...base.local, ...saved.local } } : base;
   const $ = (s, el = document) => el.querySelector(s);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -75,6 +79,12 @@
   lu.innerHTML = C.lineup.length
     ? C.lineup.map(a => `<figure class="artist reveal"><img src="${esc(a.photo)}" alt="${esc(a.name)}" loading="lazy"><figcaption><b>${esc(a.name)}</b><small>${esc(a.role)}</small></figcaption></figure>`).join('')
     : Array.from({ length: 4 }, () => `<div class="artist mystery reveal"><b>?</b><span>Em breve</span></div>`).join('');
+
+  if (C.lineup.length) {
+    const sec = $('#lineup');
+    sec.querySelector('h2').textContent = 'Quem vem';
+    sec.querySelector('.lead').textContent = 'Ministradores, bandas e convidados do RECONNECT.';
+  }
 
   // Local
   const L = C.local;
