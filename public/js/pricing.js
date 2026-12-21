@@ -52,14 +52,15 @@
     const minPeople = (cfg.combo && cfg.combo.minParticipants) || 3;
     const comboOk = !!payment.combo && participants.length >= minPeople;     // combo familiar
     const avista = method === 'pix';
-    const discounted = avista || comboOk;                                   // o desconto não acumula
-    const pct = discountPercent(cfg);
+    const leader = !!payment.leader;                                        // desconto liderança: só o painel define
+    const discounted = avista || comboOk || leader;                         // o desconto não acumula
+    const pct = leader ? (Number.isFinite(Number(cfg.leaderDiscountPercent)) ? Number(cfg.leaderDiscountPercent) : 20) : discountPercent(cfg);
     const lines = participants.map(p => { const full = unit(p, cfg.prices); return { band: band(p.age), lodging: p.lodging, full, price: discounted ? r2(full * (1 - pct / 100)) : full }; });
     const listTotal = r2(lines.reduce((s, l) => s + l.full, 0));
     const subtotal = discounted ? r2(listTotal * (1 - pct / 100)) : listTotal;   // o desconto é de pct% sobre o valor total
     const fee = method === 'cartao' ? Number(cfg.installmentFees && cfg.installmentFees[String(n)]) || 0 : 0;
     const total = r2(fee > 0 ? subtotal / (1 - fee / 100) : subtotal);   // por dentro: a taxa da maquininha sai do total e a organização fica com o subtotal
-    return { method, installments: n, payers, comboOk, minPeople, avista, discounted, lines, listTotal, subtotal, discount: r2(listTotal - subtotal), fee, total, min: lim.min, max: lim.max };
+    return { method, installments: n, leader, leaderPct: leader ? pct : 0, payers, comboOk, minPeople, avista, discounted, lines, listTotal, subtotal, discount: r2(listTotal - subtotal), fee, total, min: lim.min, max: lim.max };
   }
 
   // Valida a forma de pagamento e calcula o valor. Usado pelo servidor.
@@ -182,18 +183,20 @@
     pay.deposits = [...(pay.deposits || []), { amount: a, at: new Date().toISOString(), by: String(by || 'não identificado').slice(0, 120), ...(note ? { note: String(note).slice(0, 80) } : {}) }];
     const rest = r2(netDue(pay) - depositsSum(pay));
     pay.paid = rest <= 0.001;
-    if (reg.status === 'pre-cadastro') reg.status = 'confirmada';   // a primeira entrada garante a vaga (como a 1ª parcela do crediário)
     logEvent(pay, by, 'pagamento-parcial', fmtBrl(a) + (rest > 0.001 ? ' · falta ' + fmtBrl(rest) : ' · quitado'));
-    if (reg.status !== before) logEvent(pay, by, 'confirmada', 'Entrada de ' + fmtBrl(a));
+    // Só confirma quando quitar; com entrada, continua pré-cadastro (pagamento parcial)
+    if (pay.paid && reg.status === 'pre-cadastro') { reg.status = 'confirmada'; logEvent(pay, by, 'confirmada', 'Pagamento quitado'); }
     return { ok: true, rest, status: reg.status };
   }
   function removeDeposit(reg, index, by) {
     const pay = reg.payment, d = (pay.deposits || [])[index];
     if (!d) return { error: 'Pagamento não encontrado.' };
+    const was = pay.paid;
     pay.deposits = pay.deposits.filter((_, i) => i !== index);
     if (!pay.deposits.length) delete pay.deposits;
     pay.paid = r2(netDue(pay) - depositsSum(pay)) <= 0.001 && (pay.deposits || []).length > 0;
     logEvent(pay, by, 'pagamento-desfeito', fmtBrl(d.amount));
+    if (was && !pay.paid && reg.status === 'confirmada') { reg.status = 'pre-cadastro'; logEvent(pay, by, 'pre-cadastro', 'Pagamento deixou de estar quitado'); }
     return { ok: true };
   }
 
@@ -214,7 +217,9 @@
       if (!(next.camping > 0 && next.camping <= 5000) || !(next.dormitorio > 0 && next.dormitorio <= 5000)) return { error: 'No próximo lote, preencha os dois valores (camping e dormitório) ou deixe os dois vazios.' };
       if (!date) return { error: 'Para trocar os valores automaticamente, informe a data da virada.' };
     }
-    return { value: { prices: { camping, dormitorio }, discountPercent: disc, lot: { number, date, prices: next } } };
+    const lead = b.leaderDiscountPercent == null || b.leaderDiscountPercent === '' ? 20 : money(b.leaderDiscountPercent);
+    if (!(lead >= 0 && lead <= 100)) return { error: 'O desconto liderança deve ficar entre 0% e 100%.' };
+    return { value: { prices: { camping, dormitorio }, discountPercent: disc, leaderDiscountPercent: lead, lot: { number, date, prices: next } } };
   }
   function applyOverrides(cfg, ov, now) {
     ov = ov && typeof ov === 'object' ? ov : {};
@@ -222,6 +227,7 @@
     const out = { ...cfg, prices: { ...cfg.prices }, basePrices: cfg.prices, baseDiscountPercent: discountPercent(cfg) };
     if (ov.prices) for (const k of ['camping', 'dormitorio']) if (Number(ov.prices[k]) > 0) out.prices[k] = Number(ov.prices[k]);
     if (ov.discountPercent != null && Number.isFinite(Number(ov.discountPercent))) out.discountPercent = Number(ov.discountPercent);
+    if (ov.leaderDiscountPercent != null && Number.isFinite(Number(ov.leaderDiscountPercent))) out.leaderDiscountPercent = Number(ov.leaderDiscountPercent);
     // Lotes: na data da virada (00h de Brasília) passam a valer os valores do próximo lote, se informados
     const lot = ov.lot || cfg.lot || {};
     let number = Number(lot.number) || 1, next = null;
@@ -239,7 +245,7 @@
     if (old.paid || (old.deposits && old.deposits.length) || (old.plan && old.plan.some(x => x.paid))) return { error: 'Já existe pagamento registrado nesta inscrição. Desfaça os pagamentos antes de trocar o lote.' };
     const first = which === 'first', number = first ? 1 : (cfg.lot && cfg.lot.number) || 1;
     const prices = first ? cfg.basePrices || cfg.prices : cfg.prices, disc = first ? (cfg.baseDiscountPercent != null ? cfg.baseDiscountPercent : discountPercent(cfg)) : discountPercent(cfg);
-    const q = quote(reg.participants, { method: old.method, installments: old.installments, combo: !!old.combo }, { ...cfg, prices, discountPercent: disc });
+    const q = quote(reg.participants, { method: old.method, installments: old.installments, combo: !!old.combo, leader: !!old.leader }, { ...cfgFor(cfg, old), prices, discountPercent: disc });
     if (q.error) return { error: q.error };
     const c = q.calc, payment = { ...old, installments: c.installments, feePercent: c.fee, subtotal: c.subtotal, discount: c.discount, combo: c.comboOk, total: c.total, paid: false, lot: number, prices: { ...prices }, discountPercent: disc };
     delete payment.plan; delete payment.checkoutUrl;   // o link antigo vale o valor antigo
@@ -248,8 +254,24 @@
     reg.payment = payment;
     return { ok: true, from: old.total, to: payment.total, lot: number };
   }
+  // Desconto liderança (definido só no painel): liga/desliga e recalcula o valor (só sem pagamento registrado)
+  function setLeader(reg, on, cfg, by) {
+    const old = reg.payment;
+    if (reg.status === 'cancelada') return { error: 'Esta inscrição está cancelada.' };
+    if (old.paid || (old.deposits && old.deposits.length) || (old.plan && old.plan.some(x => x.paid))) return { error: 'Já existe pagamento registrado nesta inscrição. Desfaça os pagamentos antes de mudar o desconto.' };
+    const pct = Number.isFinite(Number(cfg.leaderDiscountPercent)) ? Number(cfg.leaderDiscountPercent) : 20;
+    const q = quote(reg.participants, { method: old.method, installments: old.installments, combo: !!old.combo, leader: !!on }, { ...cfgFor(cfg, old), leaderDiscountPercent: on ? pct : old.leaderPercent });
+    if (q.error) return { error: q.error };
+    const c = q.calc, payment = { ...old, installments: c.installments, feePercent: c.fee, subtotal: c.subtotal, discount: c.discount, combo: c.comboOk, total: c.total, paid: false };
+    if (on) { payment.leader = true; payment.leaderPercent = pct; } else { delete payment.leader; delete payment.leaderPercent; }
+    delete payment.plan; delete payment.checkoutUrl;   // o link antigo vale o valor antigo
+    const pl = plan(c, new Date().toISOString()); if (pl) payment.plan = pl;
+    logEvent(payment, by, on ? 'lideranca-ligada' : 'lideranca-desligada', fmtBrl(old.total) + ' → ' + fmtBrl(payment.total) + (on ? ' (' + pct + '%)' : ''));
+    reg.payment = payment;
+    return { ok: true, from: old.total, to: payment.total };
+  }
   // Regras com que uma inscrição foi feita: o valor dela não muda quando vira o lote
-  const cfgFor = (cfg, payment) => ({ ...cfg, prices: payment.prices || cfg.basePrices || cfg.prices, discountPercent: payment.discountPercent != null ? payment.discountPercent : (cfg.baseDiscountPercent != null ? cfg.baseDiscountPercent : cfg.discountPercent) });
+  const cfgFor = (cfg, payment) => ({ ...cfg, leaderDiscountPercent: payment.leaderPercent != null ? payment.leaderPercent : cfg.leaderDiscountPercent, prices: payment.prices || cfg.basePrices || cfg.prices, discountPercent: payment.discountPercent != null ? payment.discountPercent : (cfg.baseDiscountPercent != null ? cfg.baseDiscountPercent : cfg.discountPercent) });
 
-  return { compute, quote, plan, syncPlan, planInfo, checkInfo, checkHealth, cardOptions, band, crediarioOpen, cardAllowed, discountPercent, logEvent, approvedBy, phoneDigits, netDue, depositsSum, received, addDeposit, removeDeposit, sanitizeSettings, applyOverrides, cfgFor, relot };
+  return { compute, quote, plan, syncPlan, planInfo, checkInfo, checkHealth, cardOptions, band, crediarioOpen, cardAllowed, discountPercent, logEvent, approvedBy, phoneDigits, netDue, depositsSum, received, addDeposit, removeDeposit, sanitizeSettings, applyOverrides, cfgFor, relot, setLeader };
 });

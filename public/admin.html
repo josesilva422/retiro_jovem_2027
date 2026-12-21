@@ -329,6 +329,7 @@ dialog::backdrop{background:rgba(10,31,64,.62)}
       <label class="cf">Camping (R$)<input id="cfCamp" inputmode="decimal" required></label>
       <label class="cf">Dormitório (R$)<input id="cfDorm" inputmode="decimal" required></label>
       <label class="cf">Desconto Pix / combo familiar (%)<input id="cfDisc" inputmode="decimal" required></label>
+      <label class="cf">Desconto liderança (%)<input id="cfLead" inputmode="decimal" required></label>
       <b>Lotes</b>
       <label class="cf">Lote atual<input id="cfLot" inputmode="numeric" required></label>
       <label class="cf">Data da virada de lote<input id="cfLotDate" type="date"></label>
@@ -368,6 +369,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const brl = n => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtCpf = v => !v ? 'sem CPF' : String(v).replace(/\D/g, '').replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4');
 const fmtPhone = v => { v = String(v).replace(/\D/g, ''); return v.length > 10 ? v.replace(/(\d{2})(\d{5})(\d{4})/, '($1) $2-$3') : v.replace(/(\d{2})(\d{4})(\d{4})/, '($1) $2-$3'); };
+const statusLabel = r => r.status === 'pre-cadastro' && !r.payment.plan && (r.payment.deposits || []).length ? 'Pré-cadastro · pago em parte' : STATUS[r.status];
 const STATUS = { 'pre-cadastro': 'Pré-cadastro', confirmada: 'Confirmada', cancelada: 'Cancelada' };
 const LODGE = { camping: '⛺ Camping', dormitorio: '🛏 Dormitório' };
 let S = null, data = null, cfg = { prices: {} };   // S = sessão (e-mail + senha)
@@ -411,7 +413,7 @@ async function load(silent) {
 const chip = (group, key, label, n, on) => `<button type="button" class="chip ${on ? 'on' : ''}" data-g="${group}" data-k="${esc(key)}" aria-pressed="${on}">${esc(label)}<i>${n}</i></button>`;
 
 function render() {
-  const R = data.registrations;
+  const R = data.registrations; cfg.leaderDiscountPercent = data.leaderPercent;
   const o = $('#openState'); o.textContent = data.registrationOpen ? 'Inscrições abertas' : 'Inscrições fechadas'; o.className = 'badge-open ' + (data.registrationOpen ? 'on' : 'off');
 
   // Os números do topo respeitam os filtros "Acomodação" e "Convidado por"
@@ -532,7 +534,7 @@ const actionBtns = r => {
 function card(r, shown) {
   const p = shown[0], extra = r.participants.length - 1;
   return `<article class="card ${r.status}">
-    <div class="card-h"><div><span class="proto">${esc(r.protocol)}</span><span class="when">${new Date(r.createdAt).toLocaleDateString('pt-BR')}</span></div><span class="tag ${r.status}">${STATUS[r.status]}</span></div>
+    <div class="card-h"><div><span class="proto">${esc(r.protocol)}</span><span class="when">${new Date(r.createdAt).toLocaleDateString('pt-BR')}</span></div><span class="tag ${r.status}">${statusLabel(r)}</span></div>
     <div class="c-body">
       <div class="c-name"><span class="nm" title="${esc(p.name)}">${esc(p.name)}</span>${extra ? `<span class="extra" title="+${extra} pessoa(s) na mesma inscrição">+${extra}</span>` : ''}</div>
       <div class="c-tags"><span class="lodge ${p.lodging}">${LODGE[p.lodging]}</span>${needAuth(r) ? '<span class="flag" title="Menor sem responsável legal: autorização assinada no dia">Autorização</span>' : ''}${anyHealth(r) ? '<span class="flag w" title="Há alergia, restrição, medicamento ou acessibilidade informados">Saúde</span>' : ''}${r.info && !r.info.imageConsent ? '<span class="flag" title="Não autorizou o uso de imagem">Sem imagem</span>' : ''}</div>
@@ -553,7 +555,7 @@ function personBlock(p, i, hit) {
     <dt>Telefone</dt><dd><a href="https://wa.me/55${esc(p.phone)}" target="_blank" rel="noopener">${fmtPhone(p.phone)}</a></dd>
     <dt>Convidado por</dt><dd>${esc(p.district)}</dd>${healthRows(p)}</dl></div>`;
 }
-const ACT = { 'pagamento-divergente': 'ATENÇÃO: pagamento em forma diferente da escolhida', 'forma-alterada': 'Alterou a forma de pagamento', confirmada: 'Confirmou a inscrição', cancelada: 'Cancelou a inscrição', 'pre-cadastro': 'Voltou para pré-cadastro', 'parcela-paga': 'Marcou parcela como paga', 'parcela-desfeita': 'Desfez parcela', 'pagamento-parcial': 'Registrou valor pago', 'pagamento-desfeito': 'Desfez valor pago', 'lote-alterado': 'Alterou o lote' };
+const ACT = { 'pagamento-divergente': 'ATENÇÃO: pagamento em forma diferente da escolhida', 'forma-alterada': 'Alterou a forma de pagamento', confirmada: 'Confirmou a inscrição', cancelada: 'Cancelou a inscrição', 'pre-cadastro': 'Voltou para pré-cadastro', 'parcela-paga': 'Marcou parcela como paga', 'parcela-desfeita': 'Desfez parcela', 'pagamento-parcial': 'Registrou valor pago', 'pagamento-desfeito': 'Desfez valor pago', 'lote-alterado': 'Alterou o lote', 'lideranca-ligada': 'Ligou o desconto liderança', 'lideranca-desligada': 'Desligou o desconto liderança' };
 const dt = iso => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 const approval = r => { if (r.status !== 'confirmada') return null; const l = (r.payment.log || []).filter(e => e.action === 'confirmada'); return l.length ? l[l.length - 1] : null; };
 const whoShort = by => String(by || '').split('@')[0];
@@ -572,7 +574,7 @@ function chgFill(r) {
   const opts = m === 'crediario' ? Array.from({ length: ((cfg.crediario && cfg.crediario.maxInstallments) || 3) - 1 }, (_, i) => i + 2) : m === 'cartao' ? Pricing.cardOptions(cfg) : [];
   const keep = +n.value; n.innerHTML = opts.map(i => `<option value="${i}">${i}x</option>`).join('');
   if (opts.includes(keep)) n.value = keep; n.hidden = !opts.length;
-  const c = Pricing.compute(r.participants, { method: m, installments: +n.value || 1, combo: !!r.payment.combo }, Pricing.cfgFor(cfg, r.payment));
+  const c = Pricing.compute(r.participants, { method: m, installments: +n.value || 1, combo: !!r.payment.combo, leader: !!r.payment.leader }, Pricing.cfgFor(cfg, r.payment));
   $('#chgPrev').innerHTML = 'Novo valor: <b>' + brl(c.total) + '</b>' + (m === 'pix' ? '' : ' (' + c.installments + 'x de ' + brl(c.total / c.installments) + ')') + (c.discount ? ' · desconto de ' + brl(c.discount) : '');
 }
 function logBlock(r) {
@@ -590,6 +592,12 @@ function depositBlock(r) {
     ${open && left > 0 ? `<div class="dep-f" data-dep="${r.id}"><input id="depAmt" inputmode="decimal" placeholder="Valor pago (R$)" aria-label="Valor pago"><input id="depNote" maxlength="80" placeholder="Obs. (opcional)" aria-label="Observação">
       <button class="btn green xs" type="button" data-depadd="${r.id}" data-left="${left}">Registrar valor pago</button><button class="btn light xs" type="button" data-depfill="${left}" style="grid-column:span 2">Preencher o restante (${brl(left)})</button></div>` : ''}</div>`;
 }
+// Desconto liderança: só aqui no painel (checkbox)
+function leaderBox(r) {
+  const p = r.payment, locked = r.status === 'cancelada' || p.paid || (p.deposits && p.deposits.length) || (p.plan && p.plan.some(x => x.paid));
+  const pct = p.leader ? p.leaderPercent : (data.leaderPercent != null ? data.leaderPercent : 20);
+  return `<label class="agree" style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:22px;height:22px;min-height:0;padding:0;flex:none" data-leader="${r.id}" ${p.leader ? 'checked' : ''} ${locked ? 'disabled' : ''}> <span>${pct}% de desconto${locked ? ' <small>(trava com pagamento registrado)</small>' : ''}</span></label>`;
+}
 // Trocar o lote da inscrição (só sem pagamento registrado)
 function lotBtns(r) {
   const p = r.payment, cur = (p.lot || 1), now = (cfg.lot && cfg.lot.number) || 1;
@@ -599,8 +607,8 @@ function lotBtns(r) {
 }
 function payBlock(r) {
   const pay = r.payment, pl = pay.plan, ap = approval(r);
-  const kv = `<dl class="kv"><dt>Lote</dt><dd><b>${pay.lot || 1}º lote</b>${lotBtns(r)}</dd><dt>Forma</dt><dd>${methodLabel(pay)}${pay.method === 'crediario' ? ' (uma parcela por mês)' : ''}</dd>
-    ${pay.discount ? `<dt>Valor cheio</dt><dd>${brl(Math.round((pay.subtotal + pay.discount) * 100) / 100)}</dd><dt>Desconto</dt><dd>− ${brl(pay.discount)} <small>(${pay.combo ? 'combo familiar' : 'Pix à vista'}, ${Math.round(pay.discount / (pay.subtotal + pay.discount) * 100)}%)</small></dd>` : ''}<dt>${pay.discount ? 'Valor com desconto' : 'Subtotal'}</dt><dd>${brl(pay.subtotal)}</dd>${pay.feePercent ? `<dt>Taxa</dt><dd>${Number(pay.feePercent).toFixed(2).replace('.', ',')}%</dd>` : ''}
+  const kv = `<dl class="kv"><dt>Lote</dt><dd><b>${pay.lot || 1}º lote</b>${lotBtns(r)}</dd><dt>Desconto liderança</dt><dd>${leaderBox(r)}</dd><dt>Forma</dt><dd>${methodLabel(pay)}${pay.method === 'crediario' ? ' (uma parcela por mês)' : ''}</dd>
+    ${pay.discount ? `<dt>Valor cheio</dt><dd>${brl(Math.round((pay.subtotal + pay.discount) * 100) / 100)}</dd><dt>Desconto</dt><dd>− ${brl(pay.discount)} <small>(${pay.leader ? 'desconto liderança' : pay.combo ? 'combo familiar' : 'Pix à vista'}, ${Math.round(pay.discount / (pay.subtotal + pay.discount) * 100)}%)</small></dd>` : ''}<dt>${pay.discount ? 'Valor com desconto' : 'Subtotal'}</dt><dd>${brl(pay.subtotal)}</dd>${pay.feePercent ? `<dt>Taxa</dt><dd>${Number(pay.feePercent).toFixed(2).replace('.', ',')}%</dd>` : ''}
     ${pay.method === 'cartao' ? `<dt>Taxa da maquininha</dt><dd>${brl(feeAmount(pay))} <small>(fica com a empresa da maquininha)</small></dd>` : ''}${pay.method === 'cartao' ? `<dt>Valor para o link da InfinitePay</dt><dd><b>${brl(pay.subtotal)}</b> <small>(sem juros; a InfinitePay soma os juros do parcelamento)</small></dd>` : ''}<dt>Total cobrado</dt><dd><b>${brl(pay.total)}</b></dd>${pay.method === 'cartao' ? `<dt>Líquido da organização</dt><dd><b>${brl(pay.subtotal)}</b></dd>` : ''}<dt>Pago</dt><dd>${pl ? pl.filter(x => x.paid).length + ' de ' + pl.length + ' parcelas' : (pay.deposits && pay.deposits.length ? (pay.paid ? 'Sim (quitado)' : 'Parcial') : (r.status === 'confirmada' ? 'Sim' : 'Não'))}</dd>${ap ? `<dt>Aprovado por</dt><dd><b>${esc(ap.by)}</b> <small>em ${dt(ap.at)}</small></dd>` : ''}</dl>`;
   if (!pl) return kv + depositBlock(r) + logBlock(r);
   return kv + logBlock(r) + `<div class="sec-t" style="margin-top:14px">Parcelas</div><div class="inst">${pl.map(x => {
@@ -628,7 +636,7 @@ function infoBlock(r) {
 
 function openDetails(id) {
   const r = data.registrations.find(x => x.id === id); if (!r) return;
-  $('#dlgBody').innerHTML = `<div class="dlg-h"><div><span class="proto">${esc(r.protocol)}</span><span class="when">${new Date(r.createdAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</span></div><span class="tag ${r.status}">${STATUS[r.status]}</span></div>
+  $('#dlgBody').innerHTML = `<div class="dlg-h"><div><span class="proto">${esc(r.protocol)}</span><span class="when">${new Date(r.createdAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</span></div><span class="tag ${r.status}">${statusLabel(r)}</span></div>
     <div class="dlg-b">
       <div><div class="sec-t">Participantes (${r.participants.length})</div><div class="pl">${r.participants.map((p, i) => personBlock(p, i, false)).join('')}</div></div>
       <div><div class="sec-t">Responsável: emergência e saúde</div>${infoBlock(r)}</div>
@@ -646,7 +654,7 @@ function validate(q) {
   else if (d.length === 11) { cpf = d; regs = data.registrations.filter(r => r.participants.some(p => p.cpf === d)); }
   const r = regs.find(x => x.status !== 'cancelada') || regs[0];
   if (!r) return `<div class="vban cancelada"><div class="ic">?</div><div><h3>Não encontrado</h3><p>Nenhuma inscrição com esse protocolo ou CPF.</p></div></div>`;
-  const T = { confirmada: ['✓', 'Entrada liberada', 'Inscrição confirmada e paga.'], 'pre-cadastro': ['⏳', 'Pagamento pendente', 'Ainda é pré-cadastro. Confirme o pagamento para liberar.'], cancelada: ['✕', 'Inscrição cancelada', 'Não liberar a entrada.'] }[r.status];
+  const T = { confirmada: ['✓', 'Entrada liberada', 'Inscrição confirmada e paga.'], 'pre-cadastro': (r.payment.deposits || []).length ? ['⏳', 'Pagamento parcial', 'Só a entrada foi paga (falta ' + brl(Pricing.netDue(r.payment) - Pricing.depositsSum(r.payment)) + '). Não liberar até quitar.'] : ['⏳', 'Pagamento pendente', 'Ainda é pré-cadastro. Confirme o pagamento para liberar.'], cancelada: ['✕', 'Inscrição cancelada', 'Não liberar a entrada.'] }[r.status];
   return `<div class="vban ${r.status}"><div class="ic">${T[0]}</div><div><h3>${T[1]}</h3><p>${T[2]}</p></div></div>
     ${needAuth(r) ? '<div class="authwarn">📄 Há menor de idade sem o responsável legal: exigir a AUTORIZAÇÃO ASSINADA e um documento do responsável.</div>' : ''}
     <div><div class="sec-t">Protocolo ${esc(r.protocol)} · ${r.participants.length} pessoa(s) na inscrição</div><div class="pl">${r.participants.map((p, i) => personBlock(p, i, cpf && p.cpf === cpf)).join('')}</div></div>
@@ -748,6 +756,16 @@ $('#dlg').addEventListener('click', async e => {
   await load(); toast('Forma de pagamento alterada'); openDetails(b.dataset.chgsave);
 });
 $('#dlg').addEventListener('click', async e => {
+  const lk = e.target.closest('[data-leader]');
+  if (lk) {
+    const on = lk.checked;
+    if (!confirm((on ? 'Aplicar' : 'Retirar') + ' o desconto liderança nesta inscrição? O valor será recalculado.')) { lk.checked = !on; return; }
+    lk.disabled = true;
+    const r = await api('/api/admin/leader', { method: 'POST', body: JSON.stringify({ id: lk.dataset.leader, on }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { lk.disabled = false; lk.checked = !on; return toast(j.error || 'Não foi possível alterar.'); }
+    await load(); toast('Valor: ' + brl(j.from) + ' → ' + brl(j.to)); openDetails(lk.dataset.leader); return;
+  }
   const lb = e.target.closest('[data-lotset]');
   if (lb) {
     const first = lb.dataset.lotset === 'first', now = (cfg.lot && cfg.lot.number) || 1;
@@ -783,7 +801,7 @@ async function loadSettings() {
   $('#cfmsg').textContent = ''; $('#cfsql').hidden = true;
   const r = await api('/api/admin/settings'); const j = await r.json().catch(() => ({}));
   if (!r.ok) { $('#cfmsg').textContent = j.error || 'Erro ao carregar.'; return; }
-  $('#cfCamp').value = num(j.prices.camping); $('#cfDorm').value = num(j.prices.dormitorio); $('#cfDisc').value = num(j.discountPercent);
+  $('#cfCamp').value = num(j.prices.camping); $('#cfDorm').value = num(j.prices.dormitorio); $('#cfDisc').value = num(j.discountPercent); $('#cfLead').value = num(j.leaderDiscountPercent != null ? j.leaderDiscountPercent : 20);
   const lot = j.lot || {}; $('#cfLot').value = lot.number || 1; $('#cfLotDate').value = lot.date || '';
   $('#cfNextCamp').value = lot.prices ? num(lot.prices.camping) : ''; $('#cfNextDorm').value = lot.prices ? num(lot.prices.dormitorio) : '';
   $('#cfHint').textContent = (j.updatedAt ? 'Última alteração: ' + dt(j.updatedAt) + (j.by ? ' por ' + whoShort(j.by) : '') + '. ' : '') + 'Valores originais: camping R$ ' + num(j.defaults.prices.camping) + ' · dormitório R$ ' + num(j.defaults.prices.dormitorio) + ' · desconto ' + num(j.defaults.discountPercent) + '%.';
@@ -793,7 +811,7 @@ $('#cfgBtn').onclick = () => { $('#cdlg').showModal(); loadSettings(); };
 $('#cform').addEventListener('submit', async e => {
   e.preventDefault(); const m = $('#cfmsg'), go = $('#cfgo'); m.textContent = ''; go.disabled = true;
   try {
-    const body = { prices: { camping: $('#cfCamp').value, dormitorio: $('#cfDorm').value }, discountPercent: $('#cfDisc').value, lot: { number: $('#cfLot').value, date: $('#cfLotDate').value, prices: { camping: $('#cfNextCamp').value, dormitorio: $('#cfNextDorm').value } } };
+    const body = { prices: { camping: $('#cfCamp').value, dormitorio: $('#cfDorm').value }, discountPercent: $('#cfDisc').value, leaderDiscountPercent: $('#cfLead').value, lot: { number: $('#cfLot').value, date: $('#cfLotDate').value, prices: { camping: $('#cfNextCamp').value, dormitorio: $('#cfNextDorm').value } } };
     if (!confirm('Salvar os novos valores?\nCamping R$ ' + body.prices.camping + ' · Dormitório R$ ' + body.prices.dormitorio + ' · Desconto ' + body.discountPercent + '%\nValem para as novas inscrições.')) { go.disabled = false; return; }
     const r = await api('/api/admin/settings', { method: 'POST', body: JSON.stringify(body) }); const j = await r.json().catch(() => ({}));
     if (!r.ok) { m.textContent = j.error || 'Erro ao salvar.'; if (r.status === 409) { $('#cfsql').textContent = 'Rode uma vez no Supabase (SQL Editor > New query > Run):\n\n' + SQL_SETTINGS; $('#cfsql').hidden = false; } }

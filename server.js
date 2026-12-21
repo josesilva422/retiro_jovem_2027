@@ -119,7 +119,7 @@ async function handleApi(req, res, url) {
     return send(res, 200, { warn: !!cap.total && cap.total - takenSpots() <= (cap.warnRemaining || 50) });
   }
   if (req.method === 'GET' && url.pathname === '/api/config') {
-    const { pix, capacity, ...pub } = cfg;
+    const { pix, capacity, leaderDiscountPercent, ...pub } = cfg;
     return send(res, 200, { ...pub, pixKey: cfg.pix.key, pixHolder: cfg.pix.holder });
   }
 
@@ -166,7 +166,7 @@ async function handleApi(req, res, url) {
     participants.forEach((x, i) => { x.health = hh.value[i]; });
     const inf = Pricing.checkInfo(b.info, participants);
     if (inf.error) return send(res, 400, { error: inf.error });
-    const q = Pricing.quote(participants, b.payment, cfg);
+    const q = Pricing.quote(participants, { ...b.payment, leader: false }, cfg);
     if (q.error) return send(res, 400, { error: q.error });
     const { calc } = q;
 
@@ -221,7 +221,7 @@ async function handleApi(req, res, url) {
       return send(res, 401, { error: 'Senha incorreta.' });
 
     if (req.method === 'GET' && url.pathname === '/api/admin/data')
-      return send(res, 200, { registrations: readJson(REG_FILE), waitlist: readJson(WAIT_FILE), registrationOpen: cfg.registrationOpen, capacity: cfg.capacity || null });
+      return send(res, 200, { registrations: readJson(REG_FILE), waitlist: readJson(WAIT_FILE), registrationOpen: cfg.registrationOpen, capacity: cfg.capacity || null, leaderPercent: cfg.leaderDiscountPercent ?? 20 });
 
     if (req.method === 'POST' && url.pathname === '/api/admin/status') {
       const b = await readBody(req);
@@ -247,7 +247,7 @@ async function handleApi(req, res, url) {
       if (!r) return send(res, 404, { error: 'Inscrição não encontrada.' });
       if (r.status === 'cancelada') return send(res, 409, { error: 'Esta inscrição está cancelada.' });
       if (r.payment.paid || (r.payment.deposits && r.payment.deposits.length) || (r.payment.plan && r.payment.plan.some(x => x.paid))) return send(res, 409, { error: 'Já existe pagamento registrado nesta inscrição. Desfaça os pagamentos antes de trocar a forma.' });
-      const q = Pricing.quote(r.participants, { method: b.method, installments: b.installments, combo: !!r.payment.combo }, Pricing.cfgFor(cfg, r.payment));
+      const q = Pricing.quote(r.participants, { method: b.method, installments: b.installments, combo: !!r.payment.combo, leader: !!r.payment.leader }, Pricing.cfgFor(cfg, r.payment));
       if (q.error) return send(res, 400, { error: q.error });
       const c = q.calc, label = p => p.method === 'pix' ? 'Pix' : p.method === 'crediario' ? 'Crediário ' + p.installments + 'x' : 'Cartão ' + p.installments + 'x';
       const old = r.payment, payment = { ...old, method: c.method, installments: c.installments, feePercent: c.fee, subtotal: c.subtotal, discount: c.discount, combo: c.comboOk, total: c.total, paid: false };
@@ -256,6 +256,16 @@ async function handleApi(req, res, url) {
       Pricing.logEvent(payment, 'painel local', 'forma-alterada', label(old) + ' → ' + label(payment));
       r.payment = payment; writeJson(REG_FILE, regs);
       return send(res, 200, { ok: true });
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/admin/leader') {
+      const b = await readBody(req);
+      const regs = readJson(REG_FILE), r = regs.find(x => x.id === b.id);
+      if (!r) return send(res, 404, { error: 'Inscrição não encontrada.' });
+      const o = Pricing.setLeader(r, !!b.on, cfg, 'painel local');
+      if (o.error) return send(res, 409, { error: o.error });
+      writeJson(REG_FILE, regs);
+      return send(res, 200, { ok: true, from: o.from, to: o.to });
     }
 
     if (req.method === 'POST' && url.pathname === '/api/admin/lot') {
@@ -284,7 +294,7 @@ async function handleApi(req, res, url) {
         const eff = loadConfig();
         const ov = readJson(path.join(DATA, 'settings.json')), raw = (!Array.isArray(ov) && ov.lot) || base.lot || {};
         const lot = eff.lot.number !== (Number(raw.number) || 1) ? { number: eff.lot.number, date: '', prices: null } : raw;
-        return send(res, 200, { ready: true, lot, prices: eff.prices, discountPercent: Pricing.discountPercent(eff), defaults: { prices: base.prices, discountPercent: Pricing.discountPercent(base) } });
+        return send(res, 200, { ready: true, lot, leaderDiscountPercent: eff.leaderDiscountPercent ?? 20, prices: eff.prices, discountPercent: Pricing.discountPercent(eff), defaults: { prices: base.prices, discountPercent: Pricing.discountPercent(base) } });
       }
       if (req.method === 'POST') {
         const v = Pricing.sanitizeSettings(await readBody(req));

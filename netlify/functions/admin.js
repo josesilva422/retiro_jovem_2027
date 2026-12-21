@@ -40,7 +40,7 @@ exports.handler = async event => {
       const row = cur.data[0], old = row.payment, P = loadPricing();
       if (row.status === 'cancelada') return json(409, { error: 'Esta inscrição está cancelada.' });
       if (old.paid || (old.deposits && old.deposits.length) || (old.plan && old.plan.some(x => x.paid))) return json(409, { error: 'Já existe pagamento registrado nesta inscrição. Desfaça os pagamentos antes de trocar a forma.' });
-      const q = P.quote(row.participants, { method: b.method, installments: b.installments, combo: !!old.combo }, P.cfgFor(await getConfig(), old));
+      const q = P.quote(row.participants, { method: b.method, installments: b.installments, combo: !!old.combo, leader: !!old.leader }, P.cfgFor(await getConfig(), old));
       if (q.error) return json(400, { error: q.error });
       const c = q.calc, label = p => p.method === 'pix' ? 'Pix' : p.method === 'crediario' ? `Crediário ${p.installments}x` : `Cartão ${p.installments}x`;
       const payment = { ...old, method: c.method, installments: c.installments, feePercent: c.fee, subtotal: c.subtotal, discount: c.discount, combo: c.comboOk, total: c.total, paid: false };
@@ -50,6 +50,19 @@ exports.handler = async event => {
       const up = await sb(`registrations?id=eq.${b.id}`, { method: 'PATCH', prefer: 'return=minimal', body: { payment } });
       if (!up.ok) throw new Error('db');
       return json(200, { ok: true });
+    }
+
+    // Desconto liderança (só no painel)
+    if (event.httpMethod === 'POST' && action === 'leader') {
+      const b = parseBody(event);
+      if (!/^[0-9a-f-]{36}$/i.test(String(b.id))) return json(400, { error: 'ID inválido.' });
+      const cur = await sb(`registrations?select=status,payment,participants&id=eq.${b.id}`);
+      if (!cur.ok || !cur.data.length) return json(404, { error: 'Inscrição não encontrada.' });
+      const reg = cur.data[0], r = loadPricing().setLeader(reg, !!b.on, await getConfig(), event.adminEmail);
+      if (r.error) return json(409, { error: r.error });
+      const up = await sb(`registrations?id=eq.${b.id}`, { method: 'PATCH', prefer: 'return=minimal', body: { payment: reg.payment } });
+      if (!up.ok) throw new Error('db');
+      return json(200, { ok: true, from: r.from, to: r.to });
     }
 
     // Mudar o lote de uma inscrição (1º lote = valores originais; lote atual = valores de hoje)
@@ -87,7 +100,7 @@ exports.handler = async event => {
         const eff = loadPricing().applyOverrides(base, t.ok && t.data && t.data[0] ? t.data[0].value : null);
         const raw = (t.ok && t.data && t.data[0] && t.data[0].value.lot) || base.lot || {};
         const lot = eff.lot.number !== (Number(raw.number) || 1) ? { number: eff.lot.number, date: '', prices: null } : raw;
-        return json(200, { ready: t.ok, lot, prices: eff.prices, discountPercent: loadPricing().discountPercent(eff), defaults: { prices: base.prices, discountPercent: loadPricing().discountPercent(base) }, by: t.ok && t.data && t.data[0] ? t.data[0].value.by || null : null, updatedAt: t.ok && t.data && t.data[0] ? t.data[0].updated_at : null });
+        return json(200, { ready: t.ok, lot, leaderDiscountPercent: eff.leaderDiscountPercent ?? 20, prices: eff.prices, discountPercent: loadPricing().discountPercent(eff), defaults: { prices: base.prices, discountPercent: loadPricing().discountPercent(base) }, by: t.ok && t.data && t.data[0] ? t.data[0].value.by || null : null, updatedAt: t.ok && t.data && t.data[0] ? t.data[0].updated_at : null });
       }
       if (event.httpMethod === 'POST') {
         const v = loadPricing().sanitizeSettings(parseBody(event));
@@ -157,7 +170,7 @@ exports.handler = async event => {
     if (event.httpMethod === 'GET' && action === 'data') {
       const r = await sb('registrations?select=*&order=created_at.asc');
       if (!r.ok) throw new Error('db');
-      return json(200, { registrations: r.data.map(toApi), waitlist: [], registrationOpen: loadConfig().registrationOpen, capacity: loadConfig().capacity || null, prices: (await getConfig()).prices });
+      return json(200, { registrations: r.data.map(toApi), waitlist: [], registrationOpen: loadConfig().registrationOpen, capacity: loadConfig().capacity || null, prices: (await getConfig()).prices, leaderPercent: (await getConfig()).leaderDiscountPercent ?? 20 });
     }
 
     if (event.httpMethod === 'POST' && action === 'status') {

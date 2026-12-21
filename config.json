@@ -51,6 +51,7 @@
     }
   ],
   "discountPercent": 10,
+  "leaderDiscountPercent": 20,
   "lot": {
     "number": 1,
     "date": "2026-12-20"

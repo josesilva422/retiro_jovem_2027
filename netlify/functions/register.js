@@ -27,7 +27,7 @@ exports.handler = async event => {
     participants.forEach((x, i) => { x.health = hh.value[i]; });
     const inf = loadPricing().checkInfo(b.info, participants);
     if (inf.error) return json(400, { error: inf.error });
-    const q = loadPricing().quote(participants, b.payment, cfg);
+    const q = loadPricing().quote(participants, { ...b.payment, leader: false }, cfg);   // o desconto liderança só o painel define
     if (q.error) return json(400, { error: q.error });
     const { calc } = q;
 
