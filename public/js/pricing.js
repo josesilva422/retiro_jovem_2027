@@ -270,8 +270,26 @@
     reg.payment = payment;
     return { ok: true, from: old.total, to: payment.total };
   }
+  // Troca camping/dormitório de um participante e recalcula (só sem pagamento registrado)
+  function setLodging(reg, index, lodging, cfg, by) {
+    const old = reg.payment, p = reg.participants[index];
+    if (!p || !['camping', 'dormitorio'].includes(lodging)) return { error: 'Pedido inválido.' };
+    if (p.lodging === lodging) return { error: 'Já está nesta acomodação.' };
+    if (reg.status === 'cancelada') return { error: 'Esta inscrição está cancelada.' };
+    if (old.paid || (old.deposits && old.deposits.length) || (old.plan && old.plan.some(x => x.paid))) return { error: 'Já existe pagamento registrado nesta inscrição. Desfaça os pagamentos antes de trocar a acomodação.' };
+    const parts = reg.participants.map((x, i) => (i === index ? { ...x, lodging } : x));
+    const q = quote(parts, { method: old.method, installments: old.installments, combo: !!old.combo, leader: !!old.leader }, cfgFor(cfg, old));
+    if (q.error) return { error: q.error };
+    const c = q.calc, payment = { ...old, installments: c.installments, feePercent: c.fee, subtotal: c.subtotal, discount: c.discount, combo: c.comboOk, total: c.total, paid: false };
+    delete payment.plan; delete payment.checkoutUrl;   // o link antigo vale o valor antigo
+    const pl = plan(c, new Date().toISOString()); if (pl) payment.plan = pl;
+    const L = { camping: 'Camping', dormitorio: 'Dormitório' };
+    logEvent(payment, by, 'acomodacao-alterada', p.name.split(' ')[0] + ': ' + L[p.lodging] + ' → ' + L[lodging] + ' · ' + fmtBrl(old.total) + ' → ' + fmtBrl(payment.total));
+    reg.participants = parts; reg.payment = payment;
+    return { ok: true, from: old.total, to: payment.total };
+  }
   // Regras com que uma inscrição foi feita: o valor dela não muda quando vira o lote
   const cfgFor = (cfg, payment) => ({ ...cfg, leaderDiscountPercent: payment.leaderPercent != null ? payment.leaderPercent : cfg.leaderDiscountPercent, prices: payment.prices || cfg.basePrices || cfg.prices, discountPercent: payment.discountPercent != null ? payment.discountPercent : (cfg.baseDiscountPercent != null ? cfg.baseDiscountPercent : cfg.discountPercent) });
 
-  return { compute, quote, plan, syncPlan, planInfo, checkInfo, checkHealth, cardOptions, band, crediarioOpen, cardAllowed, discountPercent, logEvent, approvedBy, phoneDigits, netDue, depositsSum, received, addDeposit, removeDeposit, sanitizeSettings, applyOverrides, cfgFor, relot, setLeader };
+  return { compute, quote, plan, syncPlan, planInfo, checkInfo, checkHealth, cardOptions, band, crediarioOpen, cardAllowed, discountPercent, logEvent, approvedBy, phoneDigits, netDue, depositsSum, received, addDeposit, removeDeposit, sanitizeSettings, applyOverrides, cfgFor, relot, setLeader, setLodging };
 });

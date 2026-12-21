@@ -252,6 +252,9 @@ Botão **Configurações** do painel: altera camping, dormitório e o desconto. 
 ### Lotes
 `config.json` → `lot` (número e data da virada), editável em **Configurações → Valores**. Antes da data o site avisa da virada; se os valores do próximo lote estiverem preenchidos, passam a valer à 00h (Brasília) da data. Cada inscrição guarda o lote, os preços e o desconto (`payment.lot`, `payment.prices`, `payment.discountPercent`): o valor dela não muda, nem ao trocar a forma de pagamento. Inscrições antigas sem esses campos usam os preços do `config.json` (1º lote).
 
+### Trocar camping/dormitório
+No detalhe da inscrição, botão **Trocar para Dormitório/Camping** em cada participante. Recalcula o valor com os preços do lote da inscrição e mantém forma de pagamento, combo e desconto liderança; só sem pagamento registrado. Fica no histórico (`acomodacao-alterada`).
+
 ### Desconto liderança
 Só o painel aplica: no detalhe da inscrição, caixa **Desconto liderança**. Vale `leaderDiscountPercent` (20% no `config.json`, editável em Configurações → Valores) sobre o valor cheio, no lugar dos 10% (não acumula), em qualquer forma de pagamento. Recalcula o valor e guarda `payment.leader`/`payment.leaderPercent`; trava com pagamento registrado. O formulário público ignora esse campo e o `/api/config` não expõe o percentual.
 

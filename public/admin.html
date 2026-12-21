@@ -549,13 +549,20 @@ function healthRows(p) {
   const on = Object.keys(HLBL).filter(k => p.health[k] && p.health[k].has);
   return on.length ? on.map(k => `<dt>${HLBL[k]}</dt><dd class="hy">${esc(p.health[k].text)}</dd>`).join('') : '<dt>Saúde</dt><dd>Nada informado</dd>';
 }
-function personBlock(p, i, hit) {
-  return `<div class="pp ${hit ? 'hit' : ''}"><div class="nm">${esc(p.name)} <span class="lodge ${p.lodging}">${LODGE[p.lodging]}</span>${i === 0 ? '<span class="role">Responsável</span>' : ''}</div>
+// Botão para trocar camping/dormitório (só no detalhe, sem pagamento registrado)
+function lodgeBtn(r, p, i) {
+  const pay = r && r.payment;
+  if (!pay || r.status === 'cancelada' || pay.paid || (pay.deposits && pay.deposits.length) || (pay.plan && pay.plan.some(x => x.paid))) return '';
+  const to = p.lodging === 'camping' ? 'dormitorio' : 'camping';
+  return ` <button class="btn light xs" type="button" data-lodge="${r.id}" data-i="${i}" data-to="${to}">Trocar para ${LODGE[to]}</button>`;
+}
+function personBlock(p, i, hit, r) {
+  return `<div class="pp ${hit ? 'hit' : ''}"><div class="nm">${esc(p.name)} <span class="lodge ${p.lodging}">${LODGE[p.lodging]}</span>${i === 0 ? '<span class="role">Responsável</span>' : ''}${lodgeBtn(r, p, i)}</div>
     <dl class="kv"><dt>Idade</dt><dd>${p.age} anos</dd><dt>CPF</dt><dd>${fmtCpf(p.cpf)}</dd>
     <dt>Telefone</dt><dd><a href="https://wa.me/55${esc(p.phone)}" target="_blank" rel="noopener">${fmtPhone(p.phone)}</a></dd>
     <dt>Convidado por</dt><dd>${esc(p.district)}</dd>${healthRows(p)}</dl></div>`;
 }
-const ACT = { 'pagamento-divergente': 'ATENÇÃO: pagamento em forma diferente da escolhida', 'forma-alterada': 'Alterou a forma de pagamento', confirmada: 'Confirmou a inscrição', cancelada: 'Cancelou a inscrição', 'pre-cadastro': 'Voltou para pré-cadastro', 'parcela-paga': 'Marcou parcela como paga', 'parcela-desfeita': 'Desfez parcela', 'pagamento-parcial': 'Registrou valor pago', 'pagamento-desfeito': 'Desfez valor pago', 'lote-alterado': 'Alterou o lote', 'lideranca-ligada': 'Ligou o desconto liderança', 'lideranca-desligada': 'Desligou o desconto liderança' };
+const ACT = { 'pagamento-divergente': 'ATENÇÃO: pagamento em forma diferente da escolhida', 'forma-alterada': 'Alterou a forma de pagamento', confirmada: 'Confirmou a inscrição', cancelada: 'Cancelou a inscrição', 'pre-cadastro': 'Voltou para pré-cadastro', 'parcela-paga': 'Marcou parcela como paga', 'parcela-desfeita': 'Desfez parcela', 'pagamento-parcial': 'Registrou valor pago', 'pagamento-desfeito': 'Desfez valor pago', 'lote-alterado': 'Alterou o lote', 'acomodacao-alterada': 'Alterou a acomodação', 'lideranca-ligada': 'Ligou o desconto liderança', 'lideranca-desligada': 'Desligou o desconto liderança' };
 const dt = iso => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 const approval = r => { if (r.status !== 'confirmada') return null; const l = (r.payment.log || []).filter(e => e.action === 'confirmada'); return l.length ? l[l.length - 1] : null; };
 const whoShort = by => String(by || '').split('@')[0];
@@ -638,7 +645,7 @@ function openDetails(id) {
   const r = data.registrations.find(x => x.id === id); if (!r) return;
   $('#dlgBody').innerHTML = `<div class="dlg-h"><div><span class="proto">${esc(r.protocol)}</span><span class="when">${new Date(r.createdAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })}</span></div><span class="tag ${r.status}">${statusLabel(r)}</span></div>
     <div class="dlg-b">
-      <div><div class="sec-t">Participantes (${r.participants.length})</div><div class="pl">${r.participants.map((p, i) => personBlock(p, i, false)).join('')}</div></div>
+      <div><div class="sec-t">Participantes (${r.participants.length})</div><div class="pl">${r.participants.map((p, i) => personBlock(p, i, false, r)).join('')}</div></div>
       <div><div class="sec-t">Responsável: emergência e saúde</div>${infoBlock(r)}</div>
       <div><div class="sec-t">Pagamento</div>${payBlock(r)}${changePay(r)}</div>
     </div>
@@ -756,6 +763,16 @@ $('#dlg').addEventListener('click', async e => {
   await load(); toast('Forma de pagamento alterada'); openDetails(b.dataset.chgsave);
 });
 $('#dlg').addEventListener('click', async e => {
+  const ld = e.target.closest('[data-lodge]');
+  if (ld) {
+    const name = ld.dataset.to === 'camping' ? 'Camping' : 'Dormitório';
+    if (!confirm('Trocar a acomodação para ' + name + '? O valor da inscrição será recalculado.')) return;
+    ld.disabled = true;
+    const r = await api('/api/admin/lodging', { method: 'POST', body: JSON.stringify({ id: ld.dataset.lodge, index: +ld.dataset.i, lodging: ld.dataset.to }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { ld.disabled = false; return toast(j.error || 'Não foi possível trocar.'); }
+    await load(); toast('Acomodação trocada: ' + brl(j.from) + ' → ' + brl(j.to)); openDetails(ld.dataset.lodge); return;
+  }
   const lk = e.target.closest('[data-leader]');
   if (lk) {
     const on = lk.checked;

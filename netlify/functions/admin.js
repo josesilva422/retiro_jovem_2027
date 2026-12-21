@@ -52,6 +52,19 @@ exports.handler = async event => {
       return json(200, { ok: true });
     }
 
+    // Trocar camping/dormitório de um participante
+    if (event.httpMethod === 'POST' && action === 'lodging') {
+      const b = parseBody(event);
+      if (!/^[0-9a-f-]{36}$/i.test(String(b.id))) return json(400, { error: 'ID inválido.' });
+      const cur = await sb(`registrations?select=status,payment,participants&id=eq.${b.id}`);
+      if (!cur.ok || !cur.data.length) return json(404, { error: 'Inscrição não encontrada.' });
+      const reg = cur.data[0], r = loadPricing().setLodging(reg, parseInt(b.index, 10), b.lodging, await getConfig(), event.adminEmail);
+      if (r.error) return json(409, { error: r.error });
+      const up = await sb(`registrations?id=eq.${b.id}`, { method: 'PATCH', prefer: 'return=minimal', body: { participants: reg.participants, payment: reg.payment } });
+      if (!up.ok) throw new Error('db');
+      return json(200, { ok: true, from: r.from, to: r.to });
+    }
+
     // Desconto liderança (só no painel)
     if (event.httpMethod === 'POST' && action === 'leader') {
       const b = parseBody(event);
