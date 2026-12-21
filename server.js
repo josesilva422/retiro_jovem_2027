@@ -258,6 +258,16 @@ async function handleApi(req, res, url) {
       return send(res, 200, { ok: true });
     }
 
+    if (req.method === 'POST' && url.pathname === '/api/admin/lot') {
+      const b = await readBody(req);
+      const regs = readJson(REG_FILE), r = regs.find(x => x.id === b.id);
+      if (!r || !['first', 'current'].includes(b.lot)) return send(res, 404, { error: 'Inscrição não encontrada.' });
+      const o = Pricing.relot(r, b.lot, cfg, 'painel local');
+      if (o.error) return send(res, 409, { error: o.error });
+      writeJson(REG_FILE, regs);
+      return send(res, 200, { ok: true, from: o.from, to: o.to, lot: o.lot });
+    }
+
     if (req.method === 'POST' && (url.pathname === '/api/admin/payment-add' || url.pathname === '/api/admin/payment-remove')) {
       const b = await readBody(req);
       const regs = readJson(REG_FILE), r = regs.find(x => x.id === b.id);

@@ -52,6 +52,19 @@ exports.handler = async event => {
       return json(200, { ok: true });
     }
 
+    // Mudar o lote de uma inscrição (1º lote = valores originais; lote atual = valores de hoje)
+    if (event.httpMethod === 'POST' && action === 'lot') {
+      const b = parseBody(event);
+      if (!/^[0-9a-f-]{36}$/i.test(String(b.id)) || !['first', 'current'].includes(b.lot)) return json(400, { error: 'Pedido inválido.' });
+      const cur = await sb(`registrations?select=status,payment,participants&id=eq.${b.id}`);
+      if (!cur.ok || !cur.data.length) return json(404, { error: 'Inscrição não encontrada.' });
+      const reg = cur.data[0], r = loadPricing().relot(reg, b.lot, await getConfig(), event.adminEmail);
+      if (r.error) return json(409, { error: r.error });
+      const up = await sb(`registrations?id=eq.${b.id}`, { method: 'PATCH', prefer: 'return=minimal', body: { payment: reg.payment } });
+      if (!up.ok) throw new Error('db');
+      return json(200, { ok: true, from: r.from, to: r.to, lot: r.lot });
+    }
+
     // Registrar um valor pago (entrada) e desfazer um lançamento
     if (event.httpMethod === 'POST' && (action === 'payment-add' || action === 'payment-remove')) {
       const b = parseBody(event);

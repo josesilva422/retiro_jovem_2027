@@ -232,8 +232,24 @@
     out.lot = { number, next };
     return out;
   }
+  // Muda uma inscrição de lote: recalcula com os valores do lote escolhido (só sem pagamento registrado)
+  function relot(reg, which, cfg, by) {
+    const old = reg.payment;
+    if (reg.status === 'cancelada') return { error: 'Esta inscrição está cancelada.' };
+    if (old.paid || (old.deposits && old.deposits.length) || (old.plan && old.plan.some(x => x.paid))) return { error: 'Já existe pagamento registrado nesta inscrição. Desfaça os pagamentos antes de trocar o lote.' };
+    const first = which === 'first', number = first ? 1 : (cfg.lot && cfg.lot.number) || 1;
+    const prices = first ? cfg.basePrices || cfg.prices : cfg.prices, disc = first ? (cfg.baseDiscountPercent != null ? cfg.baseDiscountPercent : discountPercent(cfg)) : discountPercent(cfg);
+    const q = quote(reg.participants, { method: old.method, installments: old.installments, combo: !!old.combo }, { ...cfg, prices, discountPercent: disc });
+    if (q.error) return { error: q.error };
+    const c = q.calc, payment = { ...old, installments: c.installments, feePercent: c.fee, subtotal: c.subtotal, discount: c.discount, combo: c.comboOk, total: c.total, paid: false, lot: number, prices: { ...prices }, discountPercent: disc };
+    delete payment.plan; delete payment.checkoutUrl;   // o link antigo vale o valor antigo
+    const pl = plan(c, new Date().toISOString()); if (pl) payment.plan = pl;
+    logEvent(payment, by, 'lote-alterado', (old.lot || 1) + 'º lote → ' + number + 'º lote · ' + fmtBrl(old.total) + ' → ' + fmtBrl(payment.total));
+    reg.payment = payment;
+    return { ok: true, from: old.total, to: payment.total, lot: number };
+  }
   // Regras com que uma inscrição foi feita: o valor dela não muda quando vira o lote
   const cfgFor = (cfg, payment) => ({ ...cfg, prices: payment.prices || cfg.basePrices || cfg.prices, discountPercent: payment.discountPercent != null ? payment.discountPercent : (cfg.baseDiscountPercent != null ? cfg.baseDiscountPercent : cfg.discountPercent) });
 
-  return { compute, quote, plan, syncPlan, planInfo, checkInfo, checkHealth, cardOptions, band, crediarioOpen, cardAllowed, discountPercent, logEvent, approvedBy, phoneDigits, netDue, depositsSum, received, addDeposit, removeDeposit, sanitizeSettings, applyOverrides, cfgFor };
+  return { compute, quote, plan, syncPlan, planInfo, checkInfo, checkHealth, cardOptions, band, crediarioOpen, cardAllowed, discountPercent, logEvent, approvedBy, phoneDigits, netDue, depositsSum, received, addDeposit, removeDeposit, sanitizeSettings, applyOverrides, cfgFor, relot };
 });
