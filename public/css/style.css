@@ -480,3 +480,19 @@ input:disabled{background:#ece6d6;cursor:not-allowed}
 .lote-box{margin:14px 0;padding:16px 18px;background:var(--k);color:#fff;border:4px solid var(--k);box-shadow:6px 6px 0 var(--o);text-align:center}
 .lote-box b{display:block;color:var(--y);font:400 clamp(1.6rem,6vw,2.4rem)/1.05 var(--disp);text-transform:uppercase}
 .lote-box span{display:block;margin-top:6px;font-weight:700}
+
+/* Menu em telas médias: compacta o menu e, abaixo de 960px, usa o botão de menu (evita sobrepor a logo) */
+.brand{flex:none}
+.nav nav a{white-space:nowrap}
+@media (min-width:861px){.nav nav{margin-left:18px}}
+@media (min-width:861px) and (max-width:1180px){
+  .nav nav{gap:14px;font-size:.72rem;letter-spacing:.04em}
+  .nav{padding-left:24px;padding-right:24px}
+}
+@media (min-width:861px) and (max-width:960px){
+  .burger{display:block}
+  .nav nav{position:fixed;inset:60px 0 auto 0;flex-direction:column;gap:0;padding:6px 20px 20px;background:var(--y);border-bottom:3px solid var(--k);transform:translateY(-130%);transition:.3s;z-index:-1;font-size:.95rem;letter-spacing:.06em}
+  .nav nav.open{transform:none}
+  .nav nav a{padding:14px 0;width:100%;text-align:center}
+  .nav nav .pill-btn{margin-top:8px}
+}
